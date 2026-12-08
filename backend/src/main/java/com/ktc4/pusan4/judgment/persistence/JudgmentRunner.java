@@ -26,8 +26,11 @@ class JudgmentRunner {
 
     private static final Logger log = LoggerFactory.getLogger(JudgmentRunner.class);
     private static final String RUN_ID = "runId";
-    /** 한 트랜잭션에 판정할 거래 수. 진행률도 이만큼씩 오른다. */
-    static final int CHUNK_SIZE = 200;
+    /**
+     * 한 트랜잭션에 판정할 거래 수. 진행률도 이만큼씩 오른다. 1만 건 측정(로컬)에서 50 은 14.4초, 200 은 11.1초, 1,000 은 8.7초였고
+     * 1,000 이 묶음 하나에 약 0.9초라 화면의 진행률 폴링(1초)보다 짧다.
+     */
+    static final int CHUNK_SIZE = 1000;
 
     private final JudgmentRunService runService;
     private final TaskExecutor executor;
