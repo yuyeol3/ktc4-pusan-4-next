@@ -30,3 +30,28 @@ def test_반려_사유를_돌려준다(answer, reason):
 
 def test_조_원은_조문으로_보지_않는다():
     assert not any("조문" in p for p in problems("국가 예산은 12조 원입니다.", ["12"], []))
+
+
+# SOURCES 의 합계는 40,800 이다
+@pytest.mark.parametrize("answer", ["합계는 사만 원입니다.", "합계는 4만 원입니다.", "합계는 4만원입니다."])
+def test_도구_결과에_없는_한글_금액은_반려한다(answer):
+    assert any("40,000" in p for p in problems(answer, SOURCES, CITATIONS))
+
+
+@pytest.mark.parametrize("answer", ["합계는 4.08만 원입니다.", "합계는 4만 8백원입니다.", "합계는 사만 팔백 원입니다."])
+def test_도구_결과와_같은_한글_금액은_통과한다(answer):
+    assert problems(answer, SOURCES, CITATIONS) == []
+
+
+def test_삼십만_원처럼_쓴_한글_금액을_잡는다():
+    assert any("300,000" in p for p in problems("한도는 삼십만 원입니다.", SOURCES, CITATIONS))
+    assert problems("한도는 삼십만 원입니다.", ['{"limit": 300000}'], []) == []
+    assert problems("1억 2천만 원입니다.", ['{"total": 120000000}'], []) == []
+
+
+def test_사용자가_한글로_쓴_금액은_숫자로_답해도_된다():
+    assert problems("30만 원 결제를 찾았습니다. 금액은 300,000원입니다.", ["30만원짜리 결제 찾아 줘"], []) == []
+
+
+def test_금액이_아닌_한글은_숫자로_보지_않는다():
+    assert problems("만약 이 원칙이 맞다면 질문에 답해 주십시오.", SOURCES, CITATIONS) == []

@@ -10,6 +10,54 @@ ARTICLE = re.compile(r"(\d+)\s*조(?!\s*원)")
 CASUAL = re.compile(r"(어요|아요|예요|이에요|에요|해요|돼요|네요|죠)[.?!\s]|(어요|아요|예요|에요|해요|돼요|네요)$")
 ALIAS = re.compile(r"(?<![A-Za-z0-9])[gtc]\d{1,2}(?![A-Za-z0-9])")
 BANNED = ["AI 추천", "AI가 판단", "AI가 판정"]
+# '4만 원', '삼십만 원', '12만 8천원', '1.2만원' 처럼 한글 단위나 한글 숫자로 쓴 금액. '원'으로 끝나는 것만 본다
+KOREAN_AMOUNT = re.compile(r"(?<![\w.])((?:\d[\d,]*(?:\.\d+)?|[일이삼사오육칠팔구십백천만억])"
+                           r"(?:\s?(?:\d[\d,]*(?:\.\d+)?|[일이삼사오육칠팔구십백천만억]))*)\s?원")
+DIGITS = dict(zip("일이삼사오육칠팔구", range(1, 10)))
+SMALL_UNITS = {"십": 10, "백": 100, "천": 1000}
+BIG_UNITS = {"만": 10**4, "억": 10**8}
+
+
+def korean_amounts(text: str) -> list[int]:
+    """한글 단위가 들어간 금액을 원 단위 정수로 바꾼다. 아라비아 숫자만 쓴 금액은 NUMBER 가 본다."""
+    out = []
+    for expr in KOREAN_AMOUNT.findall(text):
+        if not re.search(r"[십백천만억]", expr):
+            continue
+        total = section = 0
+        num = None
+        for t in re.findall(r"\d[\d,]*(?:\.\d+)?|.", expr.replace(" ", "")):
+            if t[0].isdigit():
+                num = float(t.replace(",", ""))
+            elif t in DIGITS:
+                num = DIGITS[t]
+            elif t in SMALL_UNITS:
+                section += (num if num is not None else 1) * SMALL_UNITS[t]
+                num = None
+            elif t in BIG_UNITS:
+                total += ((section + (num or 0)) or 1) * BIG_UNITS[t]
+                section, num = 0, None
+        value = round(total + section + (num or 0))
+        if value >= 10:  # NUMBER 와 같이 한 자리는 보지 않는다
+            out.append(value)
+    return out
+
+
+def fact_problems(text: str, sources: list[str], citations: list[str]) -> list[str]:
+    """숫자와 조문이 출처에 있는지. 최종 답과 세무대리인 질문 카드(tools.add_handoff_note)가 같이 쓴다."""
+    out = []
+    joined = "|".join(sources + citations)
+    known = "|".join([joined.replace(",", ""), *map(str, korean_amounts(joined))])
+    for n in NUMBER.findall(text):
+        if n.replace(",", "") not in known:
+            out.append(f"도구 결과에 없는 숫자 {n}을 썼다. 숫자는 도구 결과에 있는 값만 쓰고 직접 계산하지 않는다.")
+    for value in korean_amounts(text):
+        if str(value) not in known:
+            out.append(f"도구 결과에 없는 금액 {value:,}원을 썼다. 숫자는 도구 결과에 있는 값만 쓰고 직접 계산하지 않는다.")
+    for a in ARTICLE.findall(text):
+        if not any(f"제{a}조" in c for c in citations):
+            out.append(f"판정에 붙지 않은 조문 제{a}조를 썼다. 조문은 get_judgment 로 받은 것만 쓴다.")
+    return out
 
 
 def problems(answer: str, sources: list[str], citations: list[str]) -> list[str]:
@@ -17,15 +65,7 @@ def problems(answer: str, sources: list[str], citations: list[str]) -> list[str]
 
     sources: 이 턴의 도구 결과, 사용자 메시지, 화면 맥락. citations: 이 턴에 get_judgment 로 받은 조문 제목.
     """
-    out = []
-    known = "|".join(sources + citations).replace(",", "")
-    # shortcut: "4만 원" 같은 한글 숫자는 잡지 못한다. 평가에서 지어낸 한글 숫자가 보이면 정규화를 더한다.
-    for n in NUMBER.findall(answer):
-        if n.replace(",", "") not in known:
-            out.append(f"도구 결과에 없는 숫자 {n}을 썼다. 숫자는 도구 결과에 있는 값만 쓰고 직접 계산하지 않는다.")
-    for a in ARTICLE.findall(answer):
-        if not any(f"제{a}조" in c for c in citations):
-            out.append(f"판정에 붙지 않은 조문 제{a}조를 썼다. 조문은 get_judgment 로 받은 것만 쓴다.")
+    out = fact_problems(answer, sources, citations)
     if "!" in answer:
         out.append("느낌표를 썼다.")
     if "**" in answer or re.search(r"(?m)^\s*(#|[-*•]\s|\d+\.\s)", answer):
