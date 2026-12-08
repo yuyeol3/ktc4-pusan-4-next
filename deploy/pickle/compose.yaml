@@ -1,0 +1,175 @@
+name: ktc4-pickle
+
+# pickle(학교 VM, 1 vCPU · 2 GiB) 임시 배포. 운영(AWS) 구성 deploy/compose.yaml 에서 바뀐 점은 docs/deployment-pickle.md.
+# - blue/green 없이 backend·ai 한 쌍만 둔다
+# - 로그는 서버 디스크(json-file)에만 남긴다. CloudWatch·S3 는 쓰지 않는다
+# - TLS 는 pickle 플랫폼 도메인이 끝내고, 이 VM 의 web 은 HTTP 한 포트(WEB_PORT)만 연다
+# - 메모리 상한 합이 VM 메모리를 넘지 않게 줄였다(합 약 1.6 GiB)
+# 이미지는 build 로 만들고 IMAGE_PREFIX/이름:IMAGE_TAG 로 태그한다. VM 에서는 빌드하지 않고 받은 이미지를 쓴다(up.sh).
+
+x-logging: &rotated-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-ai-env: &ai-env
+  DATABASE_URL: postgresql://${DB_USERNAME}:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+  AGENT_API_KEY: ${AGENT_API_KEY:-}
+  AGENT_BASE_URL: ${AGENT_BASE_URL:-}
+  AGENT_MODEL: ${AGENT_MODEL:-}
+  AGENT_REASONING_EFFORT: ${AGENT_REASONING_EFFORT:-}
+  ASSISTANT_API_KEY: ${ASSISTANT_API_KEY:-}
+  ASSISTANT_BASE_URL: ${ASSISTANT_BASE_URL:-}
+  ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
+  ASSISTANT_REASONING_EFFORT: ${ASSISTANT_REASONING_EFFORT:-}
+  CLASSIFY_API_KEY: ${CLASSIFY_API_KEY:-}
+  CLASSIFY_BASE_URL: ${CLASSIFY_BASE_URL:-}
+  CLASSIFY_MODEL: ${CLASSIFY_MODEL:-}
+  EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+  EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+  LAW_API_OC: ${LAW_API_OC:-test}
+
+services:
+  postgres:
+    build: ../../docker/postgres
+    image: ${IMAGE_PREFIX:-ktc4}/postgres:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    # 기본값(shared_buffers 128MB, 연결 100)은 이 VM 에 크다. 백엔드 Hikari 10 + ai 몇 개면 30 으로 남는다
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "work_mem=4MB", "-c", "maintenance_work_mem=32MB",
+              "-c", "max_connections=30", "-c", "effective_cache_size=256MB"]
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../../docker/postgres/init.sql:/docker-entrypoint-initdb.d/10-extensions.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 384m
+    logging: *rotated-logging
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "48mb", "--maxmemory-policy", "volatile-lru"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    mem_limit: 64m
+    logging: *rotated-logging
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: deploy/backend.Dockerfile
+    image: ${IMAGE_PREFIX:-ktc4}/backend:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
+      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      ASSISTANT_SERVER_URL: http://ai:8000
+      CLASSIFY_SERVER_URL: http://ai:8000
+      CLASSIFY_ENABLED: ${CLASSIFY_ENABLED:-false}
+      HOLIDAY_API_KEY: ${HOLIDAY_API_KEY:-}
+      APP_AUTH_JWT_SECRET: ${APP_AUTH_JWT_SECRET:-}
+      # 로컬에서 http://localhost 로 확인할 때만 false. pickle 도메인은 https 라 기본값(true)을 쓴다
+      APP_AUTH_COOKIE_SECURE: ${APP_AUTH_COOKIE_SECURE:-true}
+      APP_AUTH_EMAIL_DELIVERY: ${APP_AUTH_EMAIL_DELIVERY:-smtp}
+      APP_AUTH_KAKAO_REST_API_KEY: ${APP_AUTH_KAKAO_REST_API_KEY:-}
+      APP_AUTH_KAKAO_CLIENT_SECRET: ${APP_AUTH_KAKAO_CLIENT_SECRET:-}
+      APP_AUTH_KAKAO_REDIRECT_URI: ${APP_AUTH_KAKAO_REDIRECT_URI:-}
+      APP_MAIL_USERNAME: ${APP_MAIL_USERNAME:-}
+      APP_MAIL_PASSWORD: ${APP_MAIL_PASSWORD:-}
+      # 운영은 Xmx768m. 여기서는 판정 run 워커를 하나로 줄이고 힙도 줄인다
+      APP_JUDGMENTRUN_WORKERS: "1"
+      JAVA_TOOL_OPTIONS: -Xms128m -Xmx448m -XX:MaxMetaspaceSize=160m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    mem_limit: 768m
+    logging: *rotated-logging
+    stop_grace_period: 100s
+
+  ai:
+    build: ../../ai
+    image: ${IMAGE_PREFIX:-ktc4}/ai:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      <<: *ai-env
+      BACKEND_BASE_URL: http://backend:8080/api/v1
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/db', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+    mem_limit: 320m
+    logging: *rotated-logging
+    stop_grace_period: 40s
+
+  # 법령 동기화처럼 한 번 돌리는 일. up.sh 와 docs/deployment-pickle.md 의 명령이 run 으로 띄운다
+  ai-job:
+    image: ${IMAGE_PREFIX:-ktc4}/ai:${IMAGE_TAG:-local}
+    profiles: [job]
+    environment: *ai-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 320m
+
+  web:
+    image: caddy:2.11.8-alpine
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - web-dist:/srv:ro
+      - caddy-data:/data
+    depends_on:
+      - backend
+    mem_limit: 64m
+    logging: *rotated-logging
+
+  # 화면 파일을 web-dist 볼륨에 옮기고 끝난다(deploy/web-publish.sh). up.sh 가 run 으로 부른다
+  web-files:
+    build:
+      context: ../..
+      dockerfile: deploy/web.Dockerfile
+      args:
+        VITE_KAKAO_REST_API_KEY: ${KAKAO_REST_API_KEY_PUBLIC:-}
+    image: ${IMAGE_PREFIX:-ktc4}/web:${IMAGE_TAG:-local}
+    profiles: [job]
+    volumes:
+      - web-dist:/srv
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  web-dist:
