@@ -54,3 +54,10 @@
 
 - 브랜치: docs/pickle-vm-steps, 커밋 b0b26a4a
 - VM 준비 절의 `<owner>/<repo>` 를 실제 repo 로 채우고, 첫 배포 뒤 VM 에서 법령 조문을 받는 단계와 OC 에 VM IP 를 등록해야 한다는 점을 더했다. VM 의 DB 는 로컬과 따로라 로컬에서 받은 조문은 VM 에 없다.
+
+## 16:50 pickle VM 준비 스크립트, LLM 게이트웨이 내부 주소
+
+- 브랜치: chore/pickle-llm-internal-host, 커밋 d1178919
+- SSH 로 VM(Ubuntu 26.04, 1 vCPU, 2 GiB)을 점검했다. ghcr.io, github, law.go.kr, smtp.gmail.com:587 은 닿는다. 밖으로 나가는 IP 는 164.125.221.122 다(법령 OC 에 등록할 값).
+- `llm.pcl.kr` 은 공인 주소 164.125.249.87 로만 풀리는데 VM 에서 그 주소의 443 이 시간 초과다. `pickle.pusan.ac.kr` 이 함께 풀리는 내부 주소 10.125.122.161 로 보내면 401(키 필요)로 닿는다. compose 의 `ai` 에 `extra_hosts` 로 박았다. 내부 주소가 바뀌면 깨진다.
+- VM 의 sudo 는 비밀번호가 필요하다. 비밀번호는 내(Claude)가 넣지 않으므로, 처음 준비를 `deploy/pickle/vm-setup.sh` 하나로 모아 사람이 한 번 sudo 로 돌리게 했다. 로그인 사용자를 docker 그룹에 넣어 이후 점검과 법령 받기는 SSH 로 한다. env 는 root:docker 640(docker 그룹은 이미 root 와 같은 권한).
