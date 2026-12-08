@@ -46,6 +46,9 @@ $C run --rm --no-deps -T ai-job python -m pipeline.law_sync --target law --law 0
 `develop` 의 새 커밋을 보고, 그 커밋의 이미지 네 개가 모두 있으면 받아서 `up.sh` 로 띄운다. 이미지가 아직 없으면(빌드 중)
 다음 차례에 다시 본다. VM 으로 들어오는 경로(SSH 포트포워딩 등)가 필요 없다.
 
+지금 띄운 커밋과 새 커밋 사이에 바뀐 파일이 `docs/`, `worklog/` 뿐이면 다시 띄우지 않고 기록만 한다.
+다시 띄우면 backend 가 뜨는 15~30초 동안 사이트가 끊긴다. 코드가 바뀐 머지는 여전히 끊기므로 시연 중에는 머지하지 않는다.
+
 ### VM 최초 준비
 
 VM 의 sudo 는 비밀번호가 필요해서, 처음 한 번은 사람이 `vm-setup.sh` 를 sudo 로 돌린다.
