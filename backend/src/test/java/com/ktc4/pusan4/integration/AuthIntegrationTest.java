@@ -13,6 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.context.ImportTestcontainers;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,6 +25,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -62,6 +64,9 @@ class AuthIntegrationTest {
 
     @Autowired
     private RecordingVerificationMailSender mailbox;
+
+    @Autowired
+    private StringRedisTemplate redis;
 
     @Autowired
     private UserService userService;
@@ -109,14 +114,18 @@ class AuthIntegrationTest {
     }
 
     @Test
-    void failed_mail_keeps_cooldown() throws Exception {
-        // given
+    void failed_mail_still_answers_no_content_refunds_the_daily_count_and_keeps_cooldown() throws Exception {
+        // given: 발송은 응답 뒤 메일 스레드에서 하므로 실패해도 응답은 204 다
         mailbox.failNext();
-        sendCode("mailfail@example.com")
-            .andExpect(status().isBadGateway())
-            .andExpect(jsonPath("$.code").value("EMAIL_SEND_FAILED"));
+        sendCode("mailfail@example.com").andExpect(status().isNoContent());
 
-        // then: 재발송 대기는 남는다. 하루 횟수를 돌려주는 것은 EmailVerificationStoreIntegrationTest 에서 본다
+        // then: 메일 스레드가 하루 횟수를 돌려준다. 재발송 대기는 남는다
+        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (!"0".equals(redis.opsForValue().get("email-verify:daily:mailfail@example.com"))
+            && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        assertThat(redis.opsForValue().get("email-verify:daily:mailfail@example.com")).isEqualTo("0");
         sendCode("mailfail@example.com")
             .andExpect(status().isTooManyRequests())
             .andExpect(jsonPath("$.code").value("VERIFICATION_RESEND_TOO_SOON"));

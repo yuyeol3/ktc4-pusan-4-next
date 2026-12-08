@@ -189,12 +189,6 @@ export function Signup() {
         setNotice('이미 보낸 코드가 있습니다. 받은 코드를 입력하거나, 잠시 뒤 새 코드를 받아 주세요.');
         return;
       }
-      if (failed === 'EMAIL_SEND_FAILED') {
-        // 서버는 코드를 지우지 않는다. 타임아웃이면 메일이 실제로 갔을 수 있고, 다시 받기는 60초 뒤에만 된다 (C65)
-        codeSent(target);
-        setError('메일을 보내지 못했을 수 있습니다. 1분 안에 오지 않으면 코드를 다시 받아 주세요.');
-        return;
-      }
       const message = describe(caught, REQUEST_ERRORS, '코드를 보내지 못했습니다. 잠시 후 다시 시도해 주세요.');
       if (EMAIL_FIELD_CODES.has(failed)) invalid('email', message);
       else setError(message);
@@ -417,7 +411,7 @@ export function Signup() {
 
             {cooldown > 0 ? `코드 다시 받기 (${cooldown}초)` : '코드 다시 받기'}
           </Button>
-          <p className="mt-2 text-[12px] leading-6 text-ink2">메일이 오지 않으면 스팸함을 확인해 주세요.</p>
+          <p className="mt-2 text-[12px] leading-6 text-ink2">메일이 오지 않으면 스팸함을 확인하고, 1분 뒤 코드를 다시 받아 주세요.</p>
         </form>
       }
 
