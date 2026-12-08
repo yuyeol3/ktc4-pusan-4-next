@@ -918,7 +918,11 @@ Context 버전 이력을 `version` 오름차순 배열로 반환한다. 각 항�
 
 ```
 Idempotency-Key: {uuid}
+Content-Encoding: gzip   (선택)
 ```
+
+본문이 256KB 를 넘으면 화면이 gzip 으로 압축하고 `Content-Encoding: gzip` 을 붙인다. pickle 앞단 nginx 가 1MB 넘는 본문을
+413 으로 막기 때문이다. 서버는 이 헤더가 있는 모든 요청 본문을 풀고, 풀린 크기는 50MB 까지 읽는다. gzip 이 아니거나 그보다 크면 400 `VALIDATION_ERROR` 다.
 
 요청:
 

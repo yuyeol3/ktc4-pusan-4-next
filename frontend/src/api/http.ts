@@ -156,6 +156,15 @@ const settled = () => refreshing?.then(() => undefined, () => undefined);
  * traceId 를 버리지 않는다 — 서버 로그와 맞춰 봐야 할 때 이것 하나로 찾는다.
  * 401 이면 재발급을 한 번 해 보고 같은 요청(같은 Idempotency-Key)을 다시 보낸다. 그것도 안 되면 로그인이 풀린다.
  */
+// pickle 앞단 nginx 가 1MB 넘는 본문을 413 으로 막는다. 큰 본문(카드내역 업로드)은 gzip 으로 보내고 서버가 푼다(GzipRequestFilter)
+const GZIP_FROM = 256 * 1024;
+
+async function encodeBody(json: string, headers: Record<string, string>): Promise<BodyInit> {
+  if (json.length < GZIP_FROM || typeof CompressionStream === 'undefined') return json;
+  headers['Content-Encoding'] = 'gzip';
+  return new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+}
+
 async function request<T>(
 method: string,
 path: string,
@@ -169,13 +178,11 @@ retried = false)
   const sentAt = generation;
   if (sentToken) headers.Authorization = `Bearer ${sentToken}`;
 
+  const body = options.body === undefined ? undefined : await encodeBody(JSON.stringify(options.body), headers);
+
   let response: Response;
   try {
-    response = await fetch(BASE + path + qs(options.query), {
-      method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body)
-    });
+    response = await fetch(BASE + path + qs(options.query), { method, headers, body });
   } catch {
     // 네트워크가 끊겼거나 서버가 응답하지 않는다. 화면이 "데이터 없음"으로 읽지 않도록 상태 0 으로 구분한다
     throw new ApiRequestError(0, 'NETWORK_ERROR', '서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.');
