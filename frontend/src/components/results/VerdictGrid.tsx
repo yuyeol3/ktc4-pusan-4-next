@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { formatNumber } from '../../utils/format';
-import { fitLayout, ROWS, type CellState, type GridCell } from './verdictCells';
+import { fitLayout, GRID_MAX, ROWS, type CellState, type GridCell } from './verdictCells';
 
 export type { CellState, GridCell } from './verdictCells';
 import { AWAITING_ANSWER, VERDICT_LABEL } from '../../utils/verdict';
@@ -118,13 +118,18 @@ export function VerdictGrid({
   const motionOf = useRef(new Map<string, {name: string;delay?: number;}>());
   const firstPaint = motionOf.current.size === 0;
   const step = cells.length > 0 ? Math.min(12, ENTER_MS / cells.length) : 0;
+  /**
+   * 칸이 많으면 칸마다 움직이지 않고 띠가 한 번에 들어온다. 1만 칸이 저마다 움직이면 나타나는 순간 화면이 약 1초 멈췄다(합성 단계).
+   * 칸 사이 지연도 0.07ms 라 어차피 한꺼번에 들어오는 것으로 보였다
+   */
+  const enterWhole = cells.length > GRID_MAX;
   const live = new Set<string>();
   const cellMotion = (cell: GridCell, index: number) => {
     const id = `${cell.key}:${cell.state}`;
     live.add(id);
     let found = motionOf.current.get(id);
     if (!found) {
-      found = reduced ? { name: '' } : firstPaint ? animate ? { name: 'motion-safe:animate-cell', delay: Math.round(index * step) } : { name: '' } : { name: 'motion-safe:animate-flip' };
+      found = reduced ? { name: '' } : firstPaint ? animate && !enterWhole ? { name: 'motion-safe:animate-cell', delay: Math.round(index * step) } : { name: '' } : { name: 'motion-safe:animate-flip' };
       motionOf.current.set(id, found);
     }
     return found;
@@ -144,7 +149,10 @@ export function VerdictGrid({
         role="img"
         aria-label={summary}
         // 띠로 쌓으면 달마다 한 줄씩 아래로 놓는다
-        className={layout?.mode === 'stack' ? 'flex flex-col gap-y-3' : 'flex flex-wrap gap-x-6 gap-y-4'}
+        className={cn(
+          layout?.mode === 'stack' ? 'flex flex-col gap-y-3' : 'flex flex-wrap gap-x-6 gap-y-4',
+          animate && enterWhole && !reduced && 'motion-safe:animate-enter'
+        )}
         onClick={(event) => {
           const found = cellAt(event.target);
           if (found && onSelect) onSelect(cells[found.index].key);
