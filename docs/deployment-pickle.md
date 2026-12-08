@@ -34,9 +34,13 @@ bash deploy/pickle/up.sh
 C="docker compose --env-file deploy/pickle/pickle.env -f deploy/pickle/compose.yaml"
 $C run --rm --no-deps -T ai-job python -m pipeline.law_sync --target law --law 001565 --law 003956
 $C run --rm --no-deps -T ai-job python -m pipeline.law_sync --target law --law 001565 --law 003956 --history-since 2024-01-01
+$C run --rm --no-deps -T ai-job python -m pipeline.law_sync --target admrul
 ```
 
-판정 카드가 인용하는 건 소득세법(001565)과 시행령(003956)뿐이라 두 법령만 받는다. RAG 임베딩(`pipeline.reindex`)은
+판정 카드가 인용하는 건 소득세법(001565), 시행령(003956)과 국세청 고시 하나(업무용승용차 카드 R-070 의
+`업무용승용차운행기록방법에관한고시#2104628`)다. 고시는 국세청 행정규칙 전체(`--target admrul`, 약 3분)를 받아 채운다.
+OC 에 행정규칙 **목록과 본문**이 둘 다 신청되어 있어야 한다. 고시가 없으면 R-070 에 걸린 거래가 전부 판정 실패한다
+(`Expected one effective statute version`, 2026-12-08 pickle 에서 414건). RAG 임베딩(`pipeline.reindex`)은
 규칙 초안 생성에만 쓰여 사용자 흐름에는 필요 없다.
 
 ## 자동 배포 (VM 이 가져가는 방식)
