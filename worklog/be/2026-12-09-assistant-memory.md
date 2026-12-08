@@ -66,3 +66,25 @@
 
 - 새 카드와 기억 채우기 묶음 적용을 pickle 실서버 브라우저에서 직접 확인해야 한다
 - 시연용 데모 파일, 리허설, `docs/decisions.md` 정리가 남아 있다
+
+## 01:49 일괄·묶음 응답과 재판정의 영속성 컨텍스트 제곱 병목 수정
+
+- 브랜치: perf/batch-rejudge
+- 주요파일: judgment/persistence/QuestionAnswerService.java, judgment/persistence/JudgmentExecutor.java, judgment/persistence/UserFactPersistenceService.java
+
+### 한 일
+
+- `UserFactPersistenceService.saveAll`과 `UserFactRepository.findMaxVersions`로 Batch 단위 버전을 한 번에 읽고 `UserFact`를 일괄 저장
+- `QuestionAnswerService.recordAll`과 `QuestionQueueRepository.findNonCanceledInBatch`로 형제 질문 조회·갱신을 일괄 처리한 뒤 `flushAndClear`
+- `JudgmentExecutor.rejudge`에서 2건 이상 재판정은 1,000건 묶음으로 `findAllByIdForUpdate` + `JudgmentService.saveAll` 사용
+- `BatchUserFacts`에 Batch별 최신 `UserFact` 목록 캐싱 추가
+- `QuestionAnswerIntegrationTest`에 CU 250건 `bulk-answer` 묶음 재판정 테스트 추가
+
+### 왜 이렇게 했나
+
+- pickle 실서버에서 CU 824건 묶음 답 카드 `[적용]`이 `적용 중`에서 멈췄다. 한 트랜잭션 안에서 그룹·거래마다 개별 조회·저장과 단건 `judge`를 반복해 매 쿼리마다 Hibernate 영속성 컨텍스트 전체 flush가 제곱으로 쌓였다
+
+### 확인
+
+- `QuestionAnswerIntegrationTest.bulk_answer_rejudges_hundreds_of_groups_in_batches`: CU 250건 `bulk-answer` 1.4초(1,416ms) 통과
+- 백엔드 단위 테스트 및 `QuestionAnswerIntegrationTest`, `UserMemoryIntegrationTest`, `ClassificationReviewIntegrationTest` 통과
