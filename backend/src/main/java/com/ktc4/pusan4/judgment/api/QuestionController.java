@@ -6,6 +6,8 @@ import com.ktc4.pusan4.judgment.domain.QuestionStatus;
 import com.ktc4.pusan4.judgment.persistence.QuestionAnswerService;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueryService;
 import com.ktc4.pusan4.judgment.persistence.QuestionSuggestionService;
+import com.ktc4.pusan4.memory.persistence.UserMemoryService;
+import com.ktc4.pusan4.shared.api.ApiException;
 import com.ktc4.pusan4.shared.api.ErrorResponse;
 import com.ktc4.pusan4.shared.api.PageResponse;
 import com.ktc4.pusan4.shared.auth.CurrentUser;
@@ -17,6 +19,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,15 +36,18 @@ public class QuestionController {
     private final QuestionQueryService queryService;
     private final QuestionAnswerService answerService;
     private final QuestionSuggestionService suggestionService;
+    private final UserMemoryService memoryService;
 
     public QuestionController(
         QuestionQueryService queryService,
         QuestionAnswerService answerService,
-        QuestionSuggestionService suggestionService
+        QuestionSuggestionService suggestionService,
+        UserMemoryService memoryService
     ) {
         this.queryService = queryService;
         this.answerService = answerService;
         this.suggestionService = suggestionService;
+        this.memoryService = memoryService;
     }
 
     @Operation(summary = "지난번 답",
@@ -91,7 +97,7 @@ public class QuestionController {
             + "같은 Batch·groupKey·factType 의 CANCELED 가 아닌 질문을 모두 같은 UserFact 로 바꾸고 재판정 대상에 넣는다. "
             + "가맹점 단위 질문이면 같은 Batch 의 그 가맹점 거래 중 판정 대상이면서 판정한 적이 있는 거래도 재판정한다. "
             + "answeredCount 는 함께 처리된 수까지 센다. 처리 순서는 api.md 3.10")
-    @ApiResponse(responseCode = "404", description = "QUESTION_NOT_FOUND",
+    @ApiResponse(responseCode = "404", description = "QUESTION_NOT_FOUND, MEMORY_NOT_FOUND",
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "409", description = "QUESTION_NOT_ANSWERABLE, QUESTION_GROUP_MISMATCH",
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
@@ -99,9 +105,14 @@ public class QuestionController {
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @PostMapping("/question-responses")
     public QuestionAnswerResponse answer(CurrentUser currentUser, @Valid @RequestBody QuestionAnswerRequest request) {
+        AnswerSource source = request.source() == null ? AnswerSource.USER : request.source();
+        if ((source == AnswerSource.MEMORY) != (request.memoryId() != null)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.");
+        }
+        // 근거 문장은 화면이 보낸 글이 아니라 본인 기억에서 읽는다. 남의 기억이면 404 MEMORY_NOT_FOUND 다.
+        String evidence = source == AnswerSource.MEMORY ? memoryService.quoteOf(currentUser.id(), request.memoryId()) : null;
         return QuestionAnswerResponse.from(
-            answerService.answer(currentUser.id(), request.questionIds(), request.answer().value(),
-                request.source() == null ? AnswerSource.USER : request.source())
+            answerService.answer(currentUser.id(), request.questionIds(), request.answer().value(), source, evidence)
         );
     }
 

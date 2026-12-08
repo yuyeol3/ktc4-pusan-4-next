@@ -45,6 +45,9 @@ class UserFactEntity {
     @Column(nullable = false)
     private boolean withdrawn;
 
+    /** source 가 MEMORY 일 때 근거로 쓴 사용자의 말. 기억을 고치거나 지워도 남는다 (V24). */
+    private String evidence;
+
     protected UserFactEntity() {
     }
 
@@ -53,6 +56,12 @@ class UserFactEntity {
     }
 
     UserFactEntity(UUID id, UUID userId, UUID batchId, UserFact fact, int version, AnswerSource source) {
+        this(id, userId, batchId, fact, version, source, null);
+    }
+
+    UserFactEntity(
+        UUID id, UUID userId, UUID batchId, UserFact fact, int version, AnswerSource source, String evidence
+    ) {
         this.id = id;
         this.userId = userId;
         this.batchId = batchId;
@@ -61,6 +70,7 @@ class UserFactEntity {
         this.value = fact.value();
         this.version = version;
         this.source = source.name();
+        this.evidence = evidence;
     }
 
     /** 답 취소를 새 version 으로 남긴다. 사용자가 한 일이라 출처는 USER 다. */

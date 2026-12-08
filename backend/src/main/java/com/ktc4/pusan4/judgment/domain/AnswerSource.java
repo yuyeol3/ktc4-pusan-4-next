@@ -8,5 +8,7 @@ public enum AnswerSource {
     /** 지난번 답 불러오기를 사용자가 적용했다. */
     PREVIOUS_ANSWER,
     /** 일괄 응답(api.md 3.11). 시스템만 쓴다. */
-    BULK
+    BULK,
+    /** Really 가 기억한 사실을 근거로 채운 답을 사용자가 적용했다. 근거 문장(evidence)이 함께 남는다. */
+    MEMORY
 }

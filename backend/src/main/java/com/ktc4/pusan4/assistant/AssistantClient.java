@@ -1,7 +1,6 @@
 package com.ktc4.pusan4.assistant;
 
-import com.ktc4.pusan4.assistant.api.ChatRequest;
-import com.ktc4.pusan4.assistant.api.ChatResponse;
+import com.ktc4.pusan4.memory.domain.MemoryOperation;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -35,19 +34,28 @@ class AssistantClient {
         this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
     }
 
-    /** AI 서버의 답과 그 턴에 쓴 토큰. 토큰은 하루 사용량으로 세고 화면에는 넘기지 않는다. */
-    record Reply(String answer, List<Map<String, Object>> proposals, String traceId, Long tokens) {
-
-        ChatResponse response() {
-            return new ChatResponse(answer, proposals, traceId);
-        }
+    /**
+     * AI 서버의 답과 그 턴에 쓴 토큰. 토큰은 하루 사용량으로 세고 화면에는 넘기지 않는다.
+     * memory 는 기억 작업이고 아직 반영하지 않은 것이다. 백엔드가 검사해 반영한다(UserMemoryService.apply).
+     */
+    record Reply(String answer, List<Map<String, Object>> proposals, String traceId, Long tokens,
+                 List<MemoryOperation> memory) {
 
         long usedTokens() {
             return tokens == null ? 0 : tokens;
         }
     }
 
-    Reply chat(String authorization, ChatRequest request) {
+    /** 기억 적용 규칙. 사용자 토큰은 넘기지 않는다. AI 서버는 이 요청으로 백엔드를 부르지 않는다. */
+    MemoryRulesReply memoryRules(MemoryRulesRequest request) {
+        try {
+            return restClient.post().uri("/memory/rules").body(request).retrieve().body(MemoryRulesReply.class);
+        } catch (RestClientException e) {
+            throw AssistantErrors.unavailable();
+        }
+    }
+
+    Reply chat(String authorization, AiChatRequest request) {
         try {
             return restClient.post()
                 .uri("/assistant/chat")

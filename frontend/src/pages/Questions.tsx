@@ -9,7 +9,15 @@ import { useSession } from '../contexts/SessionContext';
 import { api, ApiRequestError, useApi } from '../api';
 import { previousAnswer } from '../components/assistant/logic';
 import { merchantTitle } from '../components/results/display';
-import { answerLabel, respondOnce, UNCONFIRMED_CODE, verdictsAfter, withHeld } from '../components/questions/logic';
+import {
+  answerLabel,
+  memorySuggestionKey,
+  openMemorySuggestions,
+  respondOnce,
+  UNCONFIRMED_CODE,
+  verdictsAfter,
+  withHeld } from
+'../components/questions/logic';
 import type { VerdictTally } from '../components/questions/logic';
 import type { AnswerSource, QuestionGroup } from '../types/domain';
 import { formatFullDate, formatNumber, formatWon, ro } from '../utils/format';
@@ -100,6 +108,12 @@ export function Questions() {
   const [bulkChoice, setBulkChoice] = useState<Record<string, string>>({});
   /** 「지난번 답 한 번에 적용」에서 뺀 그룹 */
   const [skipped, setSkipped] = useState<Record<string, boolean>>({});
+  /** 기억으로 채울 답에서 고른 것. 없으면 넓은 규칙만 빼고 고른 것으로 본다 */
+  const [memoryPicked, setMemoryPicked] = useState<Record<string, boolean>>({});
+  /** 기억으로 채운 그룹. 목록을 다시 받기 전에도 제안에서 뺀다 */
+  const [memoryDone, setMemoryDone] = useState<Set<string>>(new Set());
+  /** 방금 기억으로 채운 그룹의 질문. 되돌리기가 이것을 거둔다. 다른 답을 하면 비운다 */
+  const [lastFilled, setLastFilled] = useState<{key: string;questionIds: string[];}[] | null>(null);
   /** 건너뛴 질문이 앞자리를 막아도 뒤 질문에 닿을 수 있게 페이지를 넘긴다 */
   const [page, setPage] = useState(0);
   const [answeredPage, setAnsweredPage] = useState(0);
@@ -122,6 +136,11 @@ export function Questions() {
   // 지난번 답 (FR-5, agent-secretary.md 3.1). 못 읽으면 지난번 답 없이 그대로 그린다
   const suggestionsQ = useApi(
     () => batchId ? api.questions.suggestions(batchId).catch(() => null) : Promise.resolve(null),
+    [batchId]
+  );
+  // 기억으로 채울 답 (agent-secretary.md 3.2). 서버가 모델을 부르므로 업로드를 바꿀 때만 읽는다. 못 읽으면 칸 없이 그린다
+  const memoryQ = useApi(
+    () => batchId ? api.questions.memorySuggestions(batchId).catch(() => null) : Promise.resolve(null),
     [batchId]
   );
   const errorRef = useRef<HTMLParagraphElement>(null);
@@ -167,6 +186,8 @@ export function Questions() {
   // 다른 업로드로 바꾸면 남겨 둔 카드도 버린다
   useEffect(() => {
     setHeld([]);
+    setMemoryDone(new Set());
+    setLastFilled(null);
   }, [batchId]);
 
   useEffect(() => {
@@ -270,6 +291,7 @@ export function Questions() {
     setBusy(key);
     setError(null);
     setNotice(null);
+    setLastFilled(null);
     try {
       await respondOnce(api, latest(group), value, source);
     } catch (caught) {
@@ -295,6 +317,7 @@ export function Questions() {
     setBusy(key);
     setError(null);
     setNotice(null);
+    setLastFilled(null);
     try {
       await api.questions.withdraw({ questionIds: latest(group).questionIds });
     } catch (caught) {
@@ -329,6 +352,7 @@ export function Questions() {
     setBusy(at);
     setError(null);
     setNotice(null);
+    setLastFilled(null);
     try {
       const result = await api.questions.bulkAnswer({ batchId, factType, answer: { value } });
       // 건너뛴 것은 종류가 다른 질문(skipped)과 같은 종류의 소명 대기(excluded)다 (3.11)
@@ -383,6 +407,77 @@ export function Questions() {
     if (saved > 0) announce(`지난번 답으로 질문 ${formatNumber(saved)}개에 답했습니다.`);
     if (saved > 0) dropWithdrawn();
     // 이 칸이 사라지면 아래 카드가 포인터 밑으로 올라온다
+    setSettling(true);
+    reload();
+  };
+
+  /** 이 화면이 아는 답한 그룹. 서버는 이미 답한 질문을 기억으로 채우지 않지만(409) 고를 목록에서도 뺀다 */
+  const answeredKeys = new Set([
+  ...answered.map(groupId),
+  ...Object.entries(outcomes).filter(([, outcome]) => outcome.value !== null).map(([key]) => key),
+  ...memoryDone]
+  );
+  const fromMemory = openMemorySuggestions(memoryQ.data ?? [], answeredKeys);
+  /** 넓은 규칙(그 질문 종류 전체)은 사용자가 직접 골라야 들어간다 */
+  const memoryChosen = fromMemory.filter((item) => memoryPicked[memorySuggestionKey(item)] ?? !item.broad);
+
+  // 고른 기억의 그룹마다 응답 API 를 부른다. 근거 문장은 서버가 기억에서 옮겨 둔다 (api.md 3.10)
+  const applyMemory = async () => {
+    if (locked || memoryChosen.length === 0) return;
+    setBusy('memory');
+    setError(null);
+    setNotice(null);
+    const filled: {key: string;questionIds: string[];}[] = [];
+    let missed = 0;
+    for (const item of memoryChosen) {
+      for (const group of item.groups) {
+        try {
+          await api.questions.respond({
+            questionIds: group.questionIds,
+            answer: { value: item.value },
+            source: 'MEMORY',
+            memoryId: item.memoryId
+          });
+          filled.push({ key: `${group.groupKey}|${group.factType}`, questionIds: group.questionIds });
+        } catch {
+          missed += 1;
+        }
+      }
+    }
+    setBusy(null);
+    const questions = filled.reduce((sum, group) => sum + group.questionIds.length, 0);
+    if (missed > 0) fail(TOP, `${formatNumber(missed)}개 묶음은 저장하지 못했습니다. 그 질문은 그대로 남아 있습니다.`);
+    if (filled.length > 0) {
+      announce(`말씀하신 내용으로 질문 ${formatNumber(questions)}개에 답했습니다.`);
+      setMemoryDone((prev) => new Set([...prev, ...filled.map((group) => group.key)]));
+      setLastFilled(filled);
+      dropWithdrawn();
+    }
+    setSettling(true);
+    reload();
+  };
+
+  /** 방금 기억으로 채운 답을 거둔다. 질문은 새 id 로 다시 남은 질문이 된다 */
+  const undoMemory = async () => {
+    if (locked || !lastFilled) return;
+    setBusy('memory');
+    setError(null);
+    setNotice(null);
+    const undone: string[] = [];
+    for (const group of lastFilled) {
+      try {
+        await api.questions.withdraw({ questionIds: group.questionIds });
+        undone.push(group.key);
+      } catch {
+        // 남은 것도 거둔다. 못 거둔 것은 답한 질문 목록에서 고칠 수 있다
+      }
+    }
+    setBusy(null);
+    setLastFilled(null);
+    setMemoryDone((prev) => new Set([...prev].filter((key) => !undone.includes(key))));
+    if (undone.length < lastFilled.length)
+    fail(TOP, '일부 답은 되돌리지 못했습니다. 답한 질문에서 고칠 수 있습니다.');
+    if (undone.length > 0) announce('되돌렸습니다. 그 질문은 다시 남은 질문에 있습니다.');
     setSettling(true);
     reload();
   };
@@ -588,6 +683,72 @@ export function Questions() {
 
                 {busy === 'carry' ? '적용하는 중' : `${formatNumber(carryChosen.length)}개 적용`}
               </Button>
+            </div>
+          </section>
+        }
+
+        {(fromMemory.length > 0 || lastFilled) &&
+        <section className="mt-6 rounded-2xl border border-line p-5">
+            <h2 className="text-body font-bold text-ink">말씀하신 내용으로 채울 수 있는 답</h2>
+            <p className="mt-1 text-small text-ink2">Really 에게 말씀하신 사실입니다. 맞는 것만 골라 적용하세요.</p>
+            {fromMemory.length > 0 &&
+          <ul className="mt-3 space-y-3">
+                {fromMemory.map((item) => {
+              const key = memorySuggestionKey(item);
+              const merchants = [...new Set(item.groups.flatMap((group) => group.merchant ? [group.merchant] : []))];
+              return (
+                <li key={key}>
+                      <label htmlFor={`memory-${key}`} className="flex items-start gap-2.5 text-small text-ink2">
+                        <input
+                      id={`memory-${key}`}
+                      type="checkbox"
+                      className="mt-1"
+                      checked={memoryPicked[key] ?? !item.broad}
+                      disabled={locked}
+                      onChange={(event) => setMemoryPicked((prev) => ({ ...prev, [key]: event.target.checked }))} />
+
+                        <span>
+                          <span className="text-ink">
+                            {item.questionText}{' '}
+                            <strong className="font-bold">{answerLabel(item.value)}</strong>
+                            <span className="tabular-nums">
+                              {' '}· {formatNumber(item.count)}건 {formatWon(item.totalAmount)}
+                            </span>
+                          </span>
+                          {merchants.length > 0 &&
+                      <span className="block">
+                              {merchants.slice(0, SHOWN_TRANSACTIONS).join(', ')}
+                              {merchants.length > SHOWN_TRANSACTIONS && ` 외 ${formatNumber(merchants.length - SHOWN_TRANSACTIONS)}곳`}
+                            </span>
+                      }
+                          <span className="block">&lsquo;{item.quote}&rsquo;라고 하셨습니다</span>
+                          {item.broad &&
+                      <span className="block text-caption">이 종류의 결제 전체에 들어갑니다. 맞을 때만 고르세요.</span>
+                      }
+                        </span>
+                      </label>
+                    </li>);
+
+            })}
+              </ul>
+          }
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+              {lastFilled &&
+            <Button variant="ghost" size="sm" className="whitespace-nowrap" disabled={locked} onClick={() => void undoMemory()}>
+                  방금 채운 답 되돌리기
+                </Button>
+            }
+              {fromMemory.length > 0 &&
+            <Button
+              variant="secondary"
+              size="sm"
+              className="whitespace-nowrap"
+              disabled={locked || memoryChosen.length === 0}
+              onClick={() => void applyMemory()}>
+
+                  {busy === 'memory' ? '적용하는 중' : `${formatNumber(memoryChosen.length)}개 적용`}
+                </Button>
+            }
             </div>
           </section>
         }

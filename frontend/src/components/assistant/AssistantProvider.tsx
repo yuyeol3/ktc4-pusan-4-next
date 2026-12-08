@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiRequestError, invalidateAll } from '../../api';
-import type { AssistantChatResponse, AssistantProposal } from '../../types/domain';
+import type { AssistantChatResponse, AssistantProposal, MemoryUpdate } from '../../types/domain';
 import { useSession } from '../../contexts/SessionContext';
 import { AssistantContext } from './context';
-import type { Attached, AssistantValue, ChatEntry, Nudge, ProposalEntry } from './context';
+import type { Attached, AssistantValue, ChatEntry, MemoryLine, Nudge, ProposalEntry } from './context';
 import { ASK_DRAFT, askBus } from './ask';
 import { answerLabel } from '../questions/logic';
 import { ro } from '../../utils/format';
@@ -12,6 +12,9 @@ import { HELP_TOPICS } from './help';
 import { applyErrorText, applyProposal, chatErrorText, historyOf, MESSAGE_CHARS, nextAnswer, routeName } from './logic';
 
 const entryId = () => crypto.randomUUID();
+
+const memoryLines = (updates: MemoryUpdate[] | undefined): MemoryLine[] =>
+(updates ?? []).map(({ op, id, fact }) => ({ op, id, fact, state: op === 'DELETE' ? 'removed' : 'kept' }));
 
 /** 귀속연도. 서비스는 2026 귀속만 다룬다(머리글의 「귀속 2026년」). 비서의 연간 요약이 이 값으로 범위를 잡는다 */
 const TAX_YEAR = 2026;
@@ -88,11 +91,14 @@ export function AssistantProvider({ children }: {children: React.ReactNode;}) {
         sessionId: sessionId.current
       });
       const id = entryId();
+      const memory = memoryLines(reply.memoryUpdates);
       setEntries((prev) => [
       ...prev,
-      { id, role: 'assistant', content: reply.answer, proposals: toEntries(reply.proposals) }]
+      { id, role: 'assistant', content: reply.answer, proposals: toEntries(reply.proposals), memory }]
       );
       if (subject) void findNext(id, subject, reply);
+      // 기억이 바뀌면 질문 화면의 「말씀하신 내용으로 채울 수 있는 답」을 다시 읽게 한다
+      if (memory.length > 0) invalidateAll();
     } catch (caught) {
       // 못 보낸 말은 대화에서 빼고 입력칸으로 돌려준다. 고쳐서 다시 보낼 수 있게
       setEntries((prev) => prev.filter((entry) => entry.id !== mine.id));
@@ -171,6 +177,48 @@ export function AssistantProvider({ children }: {children: React.ReactNode;}) {
       setPending(false);
     }
   }, [pending, batchId, batchStatus, setBatchId, reloadBatch, pathname]);
+
+  const showMemories = useCallback(async () => {
+    if (pending) return;
+    setEntries((prev) => [...prev, { id: entryId(), role: 'user', content: '기억한 것', proposals: [], local: true }]);
+    setPending(true);
+    let content: string;
+    let memory: MemoryLine[] = [];
+    try {
+      const memories = await api.memories.list();
+      memory = memories.map(({ id, fact }) => ({ id, fact, op: 'LIST', state: 'kept' }));
+      content =
+      memories.length === 0 ?
+      '아직 기억한 것이 없습니다. 결제나 일에 관한 사실을 말씀해 주시면 기억해 두고 질문을 채울 때 씁니다.' :
+      `기억하고 있는 사실 ${memories.length}개입니다. 틀린 것은 지우거나 고쳐 달라고 말씀해 주세요.`;
+    } catch {
+      content = '기억 목록을 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
+    }
+    setEntries((prev) => [...prev, { id: entryId(), role: 'assistant', content, proposals: [], local: true, memory }]);
+    setPending(false);
+  }, [pending]);
+
+  const updateMemory = (id: string, index: number, state: MemoryLine['state']) =>
+  setEntries((prev) =>
+  prev.map((entry) =>
+  entry.id === id ? { ...entry, memory: entry.memory?.map((line, i) => i === index ? { ...line, state } : line) } : entry
+  )
+  );
+
+  const forget = useCallback(async (id: string, index: number) => {
+    const line = entriesRef.current.find((entry) => entry.id === id)?.memory?.[index];
+    if (!line || line.state === 'busy' || line.state === 'removed') return;
+    updateMemory(id, index, 'busy');
+    try {
+      await api.memories.remove(line.id);
+      updateMemory(id, index, 'removed');
+    } catch (caught) {
+      // 이미 지운 기억이면(다른 줄에서 지웠거나 대화로 지웠다) 지운 것으로 본다
+      const gone = caught instanceof ApiRequestError && caught.code === 'MEMORY_NOT_FOUND';
+      updateMemory(id, index, gone ? 'removed' : 'failed');
+    }
+    invalidateAll();
+  }, []);
 
   const updateProposal = (id: string, index: number, patch: Partial<ProposalEntry>) =>
   setEntries((prev) =>
@@ -292,6 +340,8 @@ export function AssistantProvider({ children }: {children: React.ReactNode;}) {
       send,
       showHelp,
       showNext,
+      showMemories,
+      forget,
       apply,
       setSubject,
       nudge,
@@ -302,7 +352,7 @@ export function AssistantProvider({ children }: {children: React.ReactNode;}) {
       detach,
       pickNext
     }),
-    [open, entries, pending, error, draft, send, showHelp, showNext, apply, nudge, showNudge, dismissNudge, toast, attached, detach, pickNext]
+    [open, entries, pending, error, draft, send, showHelp, showNext, showMemories, forget, apply, nudge, showNudge, dismissNudge, toast, attached, detach, pickNext]
   );
 
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;

@@ -7,6 +7,7 @@ import type { Judgment, QuestionGroup } from '../../types/domain';
 import {
   ANSWER_LABEL,
   answerLabel,
+  openMemorySuggestions,
   respondOnce,
   tallyVerdicts,
   UNCONFIRMED_CODE,
@@ -190,5 +191,25 @@ describe('withHeld', () => {
 
   it('목록이 짧아져도 뒤에 붙인다', () => {
     expect(withHeld([], [{ index: 3, item: 'B' }])).toEqual(['B']);
+  });
+});
+
+describe('openMemorySuggestions', () => {
+  const group = (groupKey: string, count: number, totalAmount: number) =>
+  ({ groupKey, factType: '용도', questionIds: [`q-${groupKey}`], merchant: '스타벅스 센텀점', count, totalAmount });
+  const suggestion = {
+    memoryId: 'm1', fact: '스타벅스 센텀점은 거래처 미팅용', quote: '스타벅스 센텀점은 거의 거래처 미팅할 때만 가',
+    code: 'CAFE_PURPOSE', questionText: '이 카페 결제는 어떤 용도였나요?', value: '업무미팅', broad: false,
+    count: 3, totalAmount: 19500, groups: [group('a', 1, 6500), group('b', 2, 13000)]
+  };
+
+  it('이미 답한 그룹을 빼고 건수와 금액을 다시 센다', () => {
+    const [left] = openMemorySuggestions([suggestion], new Set(['a|용도']));
+    expect(left.groups.map((g) => g.groupKey)).toEqual(['b']);
+    expect([left.count, left.totalAmount]).toEqual([2, 13000]);
+  });
+
+  it('그룹이 다 빠진 제안은 버린다', () => {
+    expect(openMemorySuggestions([suggestion], new Set(['a|용도', 'b|용도']))).toEqual([]);
   });
 });

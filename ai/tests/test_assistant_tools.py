@@ -283,10 +283,11 @@ def test_카테고리_사본이_원본과_같다():
     assert tools.CATEGORIES == yaml.safe_load((ROOT / "rules" / "categories.yaml").read_text(encoding="utf-8"))["categories"]
 
 
-def test_화면별_도구는_9개_이하이고_모두_정의돼_있다():
+def test_화면별_도구는_10개_이하이고_모두_정의돼_있다():
+    # 9개였다. 기억(memory)은 화면과 상관없이 대화 중에 생겨 모든 화면에 더했다(agent-secretary.md 4장)
     for screen in [*tools.SCREEN_TOOLS, "/upload", None]:
         names = tools.tools_for(screen)
-        assert len(names) <= 9 and len(set(names)) == len(names) and set(names) <= set(TOOL_DEFS)
+        assert len(names) <= 10 and len(set(names)) == len(names) and set(names) <= set(TOOL_DEFS)
     assert set().union(*(tools.tools_for(s) for s in [*tools.SCREEN_TOOLS, None])) == set(TOOL_DEFS)
     assert tools.tools_for("/results/abc") == tools.tools_for("/results")
 

@@ -18,6 +18,8 @@ import type {
   EffectiveStatus,
   HandoffNote,
   HandoffNoteRequest,
+  MemorySuggestion,
+  UserMemory,
   Judgment,
   JudgmentRun,
   JudgmentRunCreated,
@@ -236,6 +238,14 @@ export interface Api {
     bulkAnswer(body: BulkAnswerRequest): Promise<BulkAnswerResult>;
     /** 다른 업로드에서 같은 질문에 한 답 (명세 3.1, api.md GET /questions/suggestions) */
     suggestions(batchId: string): Promise<{items: QuestionSuggestion[];}>;
+    /** 기억으로 채울 수 있는 답 (agent-secretary.md 3.2). 서버가 LLM 을 한 번 부른다. 적용은 respond 에 source MEMORY 로 */
+    memorySuggestions(batchId: string): Promise<MemorySuggestion[]>;
+  };
+  /** Really 의 기억 (api.md 3.14 기억). 만들고 고치는 것은 대화로만 한다 */
+  memories: {
+    list(): Promise<UserMemory[]>;
+    /** 없거나 남의 기억이면 404 MEMORY_NOT_FOUND */
+    remove(memoryId: string): Promise<void>;
   };
   /**
    * 비서 Really (docs/agent-secretary.md 9·10장). 중계는 api.md POST /assistant/chat.

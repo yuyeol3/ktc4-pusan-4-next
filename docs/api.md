@@ -125,12 +125,17 @@ Question
 │       ├── password/
 │       │   └── PUT                     비밀번호 변경
 │       │
-│       └── contexts/
-│           ├── POST                    사업자 Context 생성
-│           ├── GET                     Context 버전 이력 조회
-│           │
-│           └── current/
-│               └── GET                 현재 Context 조회
+│       ├── contexts/
+│       │   ├── POST                    사업자 Context 생성
+│       │   ├── GET                     Context 버전 이력 조회
+│       │   │
+│       │   └── current/
+│       │       └── GET                 현재 Context 조회
+│       │
+│       └── memories/
+│           ├── GET                     Really 가 기억하는 사실 목록
+│           └── {memoryId}/
+│               └── DELETE              기억 지우기
 │
 ├── upload-batches/
 │   ├── POST                            카드내역 업로드
@@ -188,6 +193,8 @@ Question
 │
 ├── questions/
 │   ├── GET                             룰엔진 확인 질문 목록
+│   ├── memory-suggestions/
+│   │   └── GET                         기억으로 채울 수 있는 답
 │   └── bulk-answer/
 │       └── POST                        미해소 질문 일괄 응답
 │
@@ -2559,7 +2566,11 @@ merchant_norm
 
 | 필드 | 필수 | 비고 |
 | --- | --- | --- |
-| source | N | 답의 출처. `USER`(기본), `ASSISTANT`(비서 제안 카드), `PREVIOUS_ANSWER`(지난번 답 불러오기). 일괄 응답(3.11)으로 만든 답은 `BULK`로 남는다. 판정에는 쓰지 않고, 지난번 답(3.14)이 일괄 응답을 약한 근거로 다룰 때 쓴다 |
+| source | N | 답의 출처. `USER`(기본), `ASSISTANT`(비서 제안 카드), `PREVIOUS_ANSWER`(지난번 답 불러오기), `MEMORY`(기억으로 채우기, 3.14). 일괄 응답(3.11)으로 만든 답은 `BULK`로 남는다. 판정에는 쓰지 않고, 지난번 답(3.14)이 일괄 응답을 약한 근거로 다룰 때 쓴다 |
+| memoryId | `source=MEMORY`일 때만 | 근거가 된 기억. 서버가 그 기억의 `quote`(사용자가 한 말)를 UserFact 의 `evidence`로 옮겨 둔다. 화면이 보낸 문장은 근거로 받지 않는다. 기억을 나중에 지워도 `evidence`는 남는다 |
+
+`source=MEMORY`인데 `memoryId`가 없거나, 다른 출처인데 `memoryId`가 있으면 `400 VALIDATION_ERROR`. 없거나 다른 사용자의 기억이면 `404 MEMORY_NOT_FOUND`.
+`source=MEMORY`는 `PENDING` 질문만 채운다. 이미 답한 질문이 섞이면 `409 QUESTION_NOT_ANSWERABLE`이다. 화면이 읽어 둔 제안이 낡아 사용자가 고른 답을 덮지 않게 한다.
 
 같은 요청의 Question은 동일 Batch, `groupKey`, `factType`에 속해야 한다.
 
@@ -2994,7 +3005,15 @@ Question을 삭제하지 않고 상태를 남겨 판정 이력을 보존한다.
 | context.year | 2000~2100 |
 | sessionId | 영문·숫자·`-`·`_`, 64자 이하 |
 
-응답 `200`은 AI 서버 응답 그대로다(`answer`, `proposals`, `traceId`).
+응답 `200`은 AI 서버의 `answer`, `proposals`, `traceId`와 이 턴에 반영한 기억(`memoryUpdates`)이다.
+
+```json
+{ "answer": "...", "proposals": [], "traceId": "...",
+  "memoryUpdates": [{ "op": "ADD", "id": "0199mem-...", "fact": "스타벅스 센텀점은 거래처 미팅용" }] }
+```
+
+- 기억(아래 「기억」)은 서버가 DB 에서 읽어 AI 서버 요청에 싣는다. 브라우저가 보낸 `memories` 필드는 받지 않는다.
+- AI 서버는 기억 작업(`ADD`·`UPDATE`·`DELETE`)을 돌려줄 뿐 저장하지 않는다. 서버가 아래 규칙으로 다시 보고 맞는 것만 반영한다. 맞지 않는 작업은 버리고 대화는 그대로 답한다.
 
 - AI 서버에는 요청의 `Authorization` 헤더만 함께 넘긴다. AI 서버의 조회 도구는 이 토큰으로 공개 API 를 불러, 사용자 본인 권한 밖을 읽지 못한다.
 - 사용자마다 동시 1턴, 분당 10턴, 하루(한국 시각) 100턴이다. 넘으면 `429 ASSISTANT_RATE_LIMITED`와 `Retry-After`(초)를 준다. AI 서버 전체 한도(8턴)에 걸려도 같다.
@@ -3037,6 +3056,58 @@ Question을 삭제하지 않고 상태를 남겨 판정 이력을 보존한다.
 - 붙인 거래가 없거나 다른 사용자의 것이면 `404 TRANSACTION_NOT_FOUND`.
 - 사용자 소유라 탈퇴하면 함께 지운다. 업로드를 지워도 질문은 남고, 지운 거래는 `transactionIds` 에서 빠진다.
 - `transactionIds` 는 거래 id 순이다(넣은 순서를 저장하지 않는다).
+
+---
+
+## 기억
+
+Really 가 대화 중에 사용자가 밝힌 경비·사업 사실을 한 줄로 정리해 둔 것이다(agent-secretary.md 3.2). 다음 대화마다 AI 서버에 실리고, 남은 질문을 채우는 근거가 된다.
+사용자 소유라 탈퇴하면 함께 지운다. 만드는 API 는 없다. 대화로만 생기고, 고치기도 대화로 한다.
+
+기억 작업은 아래를 모두 지켜야 반영된다. AI 서버도 같은 기준으로 모델에게 먼저 돌려준다(`ai/assistant/validate.py`).
+
+| 규칙 | 거절 사유 |
+| --- | --- |
+| `quote`가 이번 턴 `message`에 그대로 있다. 공백과 문장부호는 무시하고 4자 이상. `history`는 브라우저가 고쳐 보낼 수 있어 보지 않는다 | `QUOTE_NOT_IN_MESSAGE` |
+| `fact`는 1~100자 한 줄. 제어 문자와 줄바꿈이 없다 | `FACT_LENGTH`, `FACT_CONTROL_CHARACTER` |
+| `fact`·`quote`에 이메일, 10자리 이상 숫자(전화·계좌·카드·주민등록번호), 수입을 뜻하는 말과 금액이 함께 없다(QR-7) | `PERSONAL_DATA` |
+| `fact`에 지시처럼 읽히는 말(지시, 프롬프트, 무시, 시스템 등)이 없다 | `INSTRUCTION_LIKE` |
+| 기억은 20개, `fact` 합 500자까지. 한 턴에 작업 5개까지 | `MEMORY_FULL` |
+| `UPDATE`·`DELETE`는 요청한 사용자의 기억만. `DELETE`도 `quote`가 있어야 한다 | |
+
+거절 사유와 작업 종류만 로그에 남기고 기억 내용은 남기지 않는다.
+
+### `GET /api/v1/users/me/memories`
+
+```json
+[{ "id": "0199mem-...", "fact": "스타벅스 센텀점은 거래처 미팅용", "quote": "스타벅스 센텀점은 거의 거래처 미팅할 때만 가",
+   "createdAt": "2026-12-09T05:00:00Z", "updatedAt": "2026-12-09T05:00:00Z" }]
+```
+
+만든 순서(`createdAt ASC`)다. 페이지 없음.
+
+### `DELETE /api/v1/users/me/memories/{memoryId}`
+
+`204`. 없거나 다른 사용자의 기억이면 `404 MEMORY_NOT_FOUND`. 그 기억으로 채운 답은 남는다.
+
+## `GET /api/v1/questions/memory-suggestions?batchId={batchId}`
+
+기억으로 채울 수 있는 답이다. 적용은 3.10 에 `source=MEMORY`, `memoryId`로 한다.
+
+```json
+[{ "memoryId": "0199mem-...", "fact": "스타벅스 센텀점은 거래처 미팅용", "quote": "스타벅스 센텀점은 거의 거래처 미팅할 때만 가",
+   "code": "CAFE_PURPOSE", "questionText": "카페 결제의 용도는 무엇입니까?", "value": "업무미팅", "broad": false,
+   "count": 2, "totalAmount": 13000,
+   "groups": [{ "groupKey": "transaction:0199f1...", "factType": "용도", "questionIds": ["0199q1..."],
+                "merchant": "스타벅스 센텀점", "count": 1, "totalAmount": 6500 }] }]
+```
+
+1. 이 Batch 의 `PENDING` 질문 그룹 중 `bulkAnswerable=true`인 것만 본다. 소명 대기 거래의 질문은 건마다 답해야 해 채우지 않는다(C-5).
+2. 그룹을 질문 `code`별로 묶어 문구, 선택지, 가맹점 이름만 기억과 함께 AI 서버(`POST /memory/rules`)에 보낸다. 금액, 날짜, 거래 id 는 보내지 않는다. 요청마다 LLM 한 번이고, 하루 토큰 한도(3.14 대화와 같은 것)에 센다.
+3. AI 서버는 규칙 `{memoryId, code, value, merchants}`를 준다. `merchants`가 `null`이면 그 `code` 전체에 쓰는 넓은 규칙(`broad: true`)이다. 화면은 넓은 규칙을 미리 체크하지 않는다.
+4. 서버가 규칙을 다시 보고 그룹에 펼친다. 모르는 기억, 선택지에 없는 값, 그 `code`에 없는 가맹점은 버린다. 한 그룹에 가맹점을 집은 규칙이 있으면 넓은 규칙보다 앞서고, 같은 층의 규칙끼리 값이 다르면 그 그룹은 채우지 않는다.
+
+기억이나 채울 질문이 없으면 AI 서버를 부르지 않고 `[]`. 없거나 다른 사용자의 Batch 면 `404 BATCH_NOT_FOUND`. 토큰 한도는 `429 ASSISTANT_RATE_LIMITED`, AI 서버에 닿지 못하면 `503 ASSISTANT_UNAVAILABLE`.
 
 ---
 
@@ -3432,7 +3503,8 @@ batch_id
 답의 출처(3.10 `source`):
 
 ```
-source  USER | ASSISTANT | PREVIOUS_ANSWER | BULK
+source    USER | ASSISTANT | PREVIOUS_ANSWER | BULK | MEMORY
+evidence  source = MEMORY 일 때만. 근거가 된 기억의 quote 사본(V24). 기억을 지워도 남는다
 ```
 
 답 취소(3.10 답 취소, V23):
@@ -3499,6 +3571,23 @@ answered_at
 `status=CANCELED`는 시스템만 설정한다.
 
 `reason_code`는 규칙 카드의 질문 코드(`question.code`)이고, 3.9 응답의 `code`로 나간다.
+
+---
+
+## user_memory
+
+신규(V24). Really 의 기억(3.14 기억).
+
+```
+id
+user_id     app_user 삭제 시 함께 지운다
+fact        varchar(100)
+quote       varchar(1000)  기억을 만들거나 고친 턴의 사용자 말
+created_at
+updated_at
+```
+
+Batch 와 상관없는 사용자 소유다. 다른 업로드의 답을 근거로 삼지 않는다는 C-6 과 달리, 기억은 사용자가 직접 한 말이라 업로드를 넘어 쓴다.
 
 ---
 

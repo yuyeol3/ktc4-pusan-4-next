@@ -11,7 +11,15 @@ from urllib.error import HTTPError, URLError
 
 import yaml
 
-from assistant.validate import fact_problems
+from assistant.validate import (
+    FACT_CHARS,
+    MAX_MEMORIES,
+    TOTAL_FACT_CHARS,
+    fact_problem,
+    fact_problems,
+    norm,
+    quote_problem,
+)
 
 LIST_LIMIT = 20
 SHOWN_TRANSACTIONS = 5
@@ -34,6 +42,13 @@ ROUTES = {"/upload": "카드내역", "/preview": "분류 확인", "/interview": 
           "/results": "결과", "/questions": "질문", "/summary": "요약", "/transactions": "거래", "/uploads": "업로드 이력"}
 BULK_THRESHOLD = 5  # 질문 화면이 일괄 답변을 여는 기준과 같다(feature_f1_question_stack.md F1-c)
 NOTE_CHARS = 300
+MEMORY_REJECTED = {
+    "FACT_LENGTH": f"fact 는 1~{FACT_CHARS}자 한 줄로 씁니다.",
+    "FACT_CONTROL_CHARACTER": "fact 는 줄바꿈 없는 한 줄로 씁니다.",
+    "QUOTE_NOT_IN_MESSAGE": "quote 는 이번 사용자 메시지에서 그대로, 네 글자 이상 인용합니다. 앞선 대화의 말은 근거가 되지 않으니 필요하면 사용자에게 다시 확인합니다.",
+    "PERSONAL_DATA": "이메일, 전화번호, 계좌, 카드번호, 수입 금액은 기억하지 않습니다. 그 부분을 빼고 기억하거나 기억하지 않습니다.",
+    "INSTRUCTION_LIKE": "기억은 사용자에 관한 사실만 담습니다. 지시처럼 읽히는 말은 기억하지 않습니다.",
+}
 
 
 class Reject(Exception):
@@ -129,9 +144,19 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
          "quote": {"type": "string", "description": "사용자가 물은 문장 그대로"}},
     ),
     "propose_navigation": ("화면 이동 카드를 만든다.", {"route": {"type": "string", "enum": list(ROUTES)}}),
+    "memory": (
+        ("사용자가 밝힌 경비나 사업 사실을 기억하거나, 사용자가 부탁하면 기억을 고치거나 지운다. "
+         "기억은 다음 대화와 질문 채우기에 쓰인다. quote 는 이번 사용자 메시지에서 그대로 인용한다. 앞선 대화의 말은 근거가 되지 않는다."),
+        {"op": {"type": "string", "enum": ["add", "update", "delete"]},
+         "memory": nullable("string", "update, delete 일 때 고칠 기억 ref. 예: m1"),
+         "fact": nullable("string", f"add, update 일 때 기억할 한 줄({FACT_CHARS}자 이하). 사용자가 하지 않은 말을 더하지 않는다"),
+         "quote": {"type": "string", "description": "이번 사용자 메시지에서 그대로 인용한 문장"}},
+    ),
 }
-# 화면마다 9개 이하로 보여 준다. 도구가 많으면 모델이 고르기를 자주 틀린다.
-COMMON_TOOLS = ["get_status", "get_help", "find_transactions", "get_judgment", "add_handoff_note", "propose_navigation"]
+# 화면마다 9개 안팎으로 보여 준다. 도구가 많으면 모델이 고르기를 자주 틀린다.
+# memory 를 더해 질문 화면은 10개다. 기억은 화면과 상관없이 대화 중에 생긴다.
+COMMON_TOOLS = ["get_status", "get_help", "find_transactions", "get_judgment", "add_handoff_note", "propose_navigation",
+                "memory"]
 SCREEN_TOOLS = {
     "/questions": ["list_questions", "propose_answer", "propose_bulk_answer"],
     "/preview": ["list_unclassified", "propose_classification"],
@@ -166,11 +191,6 @@ def pick(d: dict | None, *keys: str) -> dict | None:
 
 def matches(text: str, t: dict) -> bool:
     return text.lower() in f"{t.get('merchantNorm') or ''} {t.get('merchantRaw') or ''}".lower()
-
-
-def norm(s: str) -> str:
-    # 공백·문장부호 차이(끝 마침표, 금액 쉼표 등)는 인용 대조에서 무시한다
-    return re.sub(r"[\s.,!?~…'\"“”‘’]", "", s or "")
 
 
 def identifies(t: dict, quote: str) -> bool:
@@ -239,7 +259,8 @@ class Turn:
     sources 는 숫자 검증의 출처(사용자 메시지, 화면 맥락, 도구 결과)다. 에이전트가 도구 결과를 받을 때마다 더한다.
     """
 
-    def __init__(self, backend, context: dict, user_texts: list[str], tools: list[str]):
+    def __init__(self, backend, context: dict, user_texts: list[str], tools: list[str],
+                 memories: list[dict] | None = None, message: str | None = None):
         self.be = backend
         self.batch = context.get("batchId")
         self.year = context.get("year")
@@ -253,6 +274,10 @@ class Turn:
         self.proposals: list[dict] = []
         tid = context.get("transactionId")
         self.viewing = self._ref("t", tid, {"id": tid}) if tid else None
+        # 기억 인용은 이번 턴 메시지와만 대조한다. 대화 기록은 브라우저가 보낸 것이라 고쳐 보낼 수 있다.
+        self.message = user_texts[-1] if message is None else message
+        self.facts = {self._ref("m", m["id"], m): m["fact"] for m in memories or []}  # 이 턴 동안의 기억 상태
+        self.memory_ops: list[dict] = []
 
     def run(self, name: str, args: dict) -> dict:
         if name not in self.tools:
@@ -518,6 +543,40 @@ class Turn:
         ids = [self._get(r, "t", "거래")["id"] for r in transactions or []]
         return self._propose({"kind": "handoff_note", "text": text, "transactionIds": ids,
                               "card": f"세무대리인 질문 추가: {text}"})
+
+    def memory(self, op: str, memory: str | None, fact: str | None, quote: str) -> dict:
+        """기억 작업을 쌓기만 한다. 저장은 백엔드가 같은 검사를 다시 하고 한다(UserMemoryService.apply)."""
+        if len(self.memory_ops) >= 5:
+            raise Reject("TOO_MANY", "한 턴에 기억 작업은 5개까지입니다.")
+        if op == "add":
+            if problem := fact_problem(fact, quote, self.message):
+                raise Reject(problem, MEMORY_REJECTED[problem])
+            fact = fact.strip()
+            if fact in self.facts.values():
+                raise Reject("DUPLICATE", "이미 같은 기억이 있습니다.")
+            if len(self.facts) >= MAX_MEMORIES or sum(map(len, self.facts.values())) + len(fact) > TOTAL_FACT_CHARS:
+                raise Reject("MEMORY_FULL", "기억이 가득 찼습니다. 비슷한 기억을 update 로 합치거나 오래된 것을 지워도 되는지 사용자에게 묻습니다.",
+                             memories=self.facts)
+            self.facts[f"new{len(self.memory_ops) + 1}"] = fact
+            self.memory_ops.append({"op": "ADD", "id": None, "fact": fact, "quote": quote.strip()})
+            return {"status": "remembered"}
+        if op in ("update", "delete"):
+            target = self._get(memory, "m", "기억")
+            if op == "delete":
+                if problem := quote_problem(quote, self.message):
+                    raise Reject(problem, MEMORY_REJECTED[problem])
+                self.facts.pop(memory, None)
+                self.memory_ops.append({"op": "DELETE", "id": target["id"], "fact": None, "quote": quote.strip()})
+                return {"status": "deleted"}
+            if problem := fact_problem(fact, quote, self.message):
+                raise Reject(problem, MEMORY_REJECTED[problem])
+            fact = fact.strip()
+            if sum(map(len, self.facts.values())) - len(self.facts.get(memory, "")) + len(fact) > TOTAL_FACT_CHARS:
+                raise Reject("MEMORY_FULL", "기억이 가득 찼습니다. 더 짧게 정리하세요.")
+            self.facts[memory] = fact
+            self.memory_ops.append({"op": "UPDATE", "id": target["id"], "fact": fact, "quote": quote.strip()})
+            return {"status": "updated"}
+        raise Reject("BAD_OP", "op 는 add, update, delete 중 하나입니다.")
 
     def propose_navigation(self, route: str) -> dict:
         if route not in ROUTES:

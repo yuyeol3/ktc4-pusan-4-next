@@ -10,7 +10,7 @@ import really from '../../assets/brand/really-fab/really-fab-blue.svg';
 import { Badge, Button, Input, cn } from '../ui';
 import { useSession } from '../../contexts/SessionContext';
 import { useAssistant } from './context';
-import type { ChatEntry } from './context';
+import type { ChatEntry, MemoryLine } from './context';
 import { HELP_TOPICS } from './help';
 import { blockedReason, MESSAGE_CHARS, PROPOSAL_LABEL } from './logic';
 import { highlightBus, proposalRefs } from './ask';
@@ -225,7 +225,7 @@ function Panel({
 
 
 }: {onClose: () => void; panelRef: React.RefObject<HTMLElement>;}) {
-  const { entries, pending, error, draft, setDraft, send, showHelp, showNext, attached, detach } = useAssistant();
+  const { entries, pending, error, draft, setDraft, send, showHelp, showNext, showMemories, attached, detach } = useAssistant();
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
 
@@ -268,6 +268,14 @@ function Panel({
       className="whitespace-nowrap rounded-full border border-line bg-canvas px-3 py-1.5 text-caption font-bold text-ink hover:bg-surface">
 
         다음에 할 일
+      </button>
+      <button
+      type="button"
+      disabled={pending}
+      onClick={() => void showMemories()}
+      className="whitespace-nowrap rounded-full border border-line bg-canvas px-3 py-1.5 text-caption font-bold text-ink hover:bg-surface">
+
+        기억한 것
       </button>
       {HELP_TOPICS.map((topic) =>
     <button
@@ -379,8 +387,11 @@ refs.length === 0 ?
   onBlur: () => highlightBus.emit(null)
 };
 
+/** 기억 줄의 앞말. 목록(LIST)에는 붙이지 않는다 */
+const MEMORY_VERB: Record<MemoryLine['op'], string> = { ADD: '기억했습니다', UPDATE: '기억을 고쳤습니다', DELETE: '기억을 지웠습니다', LIST: '' };
+
 function Message({ entry }: {entry: ChatEntry;}) {
-  const { apply, entries, pickNext, pending } = useAssistant();
+  const { apply, entries, pickNext, pending, forget } = useAssistant();
   const mine = entry.role === 'user';
   // 다음 답 칩은 마지막 답에만 둔다. 앞의 답에 남은 칩은 이미 지난 질문일 수 있다. 그 질문에 답을 적용했으면 뺀다
   const last = entries[entries.length - 1]?.id === entry.id;
@@ -409,6 +420,31 @@ function Message({ entry }: {entry: ChatEntry;}) {
           {entry.content}
         </p>
       </div>
+      {entry.memory && entry.memory.length > 0 &&
+      <ul className="w-full space-y-1.5 pl-10">
+          {entry.memory.map((line, index) =>
+        <li key={`${line.id}-${index}`} className="flex items-start gap-2 text-caption text-ink2">
+              <span className={cn('min-w-0 flex-1', line.state === 'removed' && line.op !== 'DELETE' && 'line-through')}>
+                {MEMORY_VERB[line.op] && <span className="font-bold text-ink">{MEMORY_VERB[line.op]}</span>}
+                {MEMORY_VERB[line.op] && line.fact && ' · '}
+                {line.fact}
+                {line.state === 'failed' && <span className="text-deny"> 지우지 못했습니다</span>}
+              </span>
+              {line.op !== 'DELETE' && line.state !== 'removed' &&
+          <button
+            type="button"
+            disabled={line.state === 'busy'}
+            onClick={() => void forget(entry.id, index)}
+            aria-label={`기억 지우기: ${line.fact ?? ''}`}
+            className="shrink-0 rounded-lg px-1.5 font-bold text-ink hover:bg-surface disabled:opacity-50">
+
+                  {line.state === 'busy' ? '지우는 중' : '지우기'}
+                </button>
+          }
+            </li>
+        )}
+        </ul>
+      }
       {entry.proposals.map((item, index) => {
         const blocked = blockedReason(item.proposal);
         // 적용한 카드는 한 줄로 접는다. 무엇을 했는지만 남긴다 (#143 리뷰)

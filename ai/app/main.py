@@ -1,3 +1,4 @@
+import logging
 import threading
 from typing import Literal
 
@@ -6,7 +7,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from assistant import agent
+from assistant import agent, memory
 from classify import chat, decisions
 
 app = FastAPI(title="ktc4-pusan4-ai")
@@ -41,16 +42,24 @@ class ChatContext(BaseModel):
     year: int | None = Field(None, ge=2000, le=2100)
 
 
+class Memory(BaseModel):
+    """백엔드가 DB 에서 읽어 실은 기억. 지시문에 한 줄로 들어가 줄바꿈을 받지 않는다."""
+    id: str = Field(pattern=ID)
+    fact: str = Field(min_length=1, max_length=100, pattern=r"^[^\r\n]*$")
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
     history: list[Message] = Field(default_factory=list, max_length=20)
     context: ChatContext = Field(default_factory=ChatContext)
     sessionId: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    memories: list[Memory] = Field(default_factory=list, max_length=20)
 
 
 class ChatResponse(BaseModel):
     answer: str
     proposals: list[dict]
+    memory: list[dict]  # 기억 작업. 백엔드가 검사한 뒤 반영한다
     traceId: str | None
     tokens: int  # 이 턴에 쓴 토큰 합. 백엔드가 하루 사용량으로 세고 화면에는 넘기지 않는다
 
@@ -62,10 +71,52 @@ def assistant_chat(req: ChatRequest, authorization: str | None = Header(None)):
         raise HTTPException(status_code=429, detail="ASSISTANT_BUSY", headers={"Retry-After": "5"})
     try:
         out = agent.run_turn(req.message, [m.model_dump() for m in req.history], req.context.model_dump(),
-                             authorization, req.sessionId)
+                             authorization, req.sessionId, memories=[m.model_dump() for m in req.memories])
     finally:
         assistant_slots.release()
-    return {k: out[k] for k in ("answer", "proposals", "traceId", "tokens")}
+    return {k: out[k] for k in ("answer", "proposals", "memory", "traceId", "tokens")}
+
+
+class RuleMemory(BaseModel):
+    id: str = Field(pattern=ID)
+    fact: str = Field(max_length=100)
+    quote: str = Field(max_length=1000)
+
+
+class RuleMerchant(BaseModel):
+    merchantNorm: str = Field(max_length=200)
+    merchantRaw: str = Field(max_length=200)
+
+
+class RuleQuestion(BaseModel):
+    code: str = Field(max_length=64)
+    factType: str = Field(max_length=50)
+    questionText: str = Field(max_length=300)
+    options: list[str] = Field(min_length=1, max_length=10)
+    merchants: list[RuleMerchant] = Field(max_length=5000)
+
+
+class RulesRequest(BaseModel):
+    memories: list[RuleMemory] = Field(max_length=20)
+    questions: list[RuleQuestion] = Field(max_length=100)
+
+
+@app.post("/memory/rules")
+def memory_rules(req: RulesRequest):
+    """내부 전용. 기억을 남은 질문에 적용하는 규칙(agent-secretary.md 3.2). 백엔드가 소유권과 한도를 확인하고 부른다.
+
+    LLM 이 실패하면 규칙 없이 돌려준다. 질문 화면은 기억 없이도 그대로 쓸 수 있어야 한다(QR-4).
+    """
+    if not assistant_slots.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="ASSISTANT_BUSY", headers={"Retry-After": "5"})
+    try:
+        found, tokens = memory.rules([m.model_dump() for m in req.memories], [q.model_dump() for q in req.questions])
+    except Exception:
+        logging.getLogger(__name__).exception("memory rules failed")
+        found, tokens = [], 0
+    finally:
+        assistant_slots.release()
+    return {"rules": found, "tokens": tokens}
 
 
 class MerchantItem(BaseModel):
