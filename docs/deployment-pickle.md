@@ -38,3 +38,33 @@ $C run --rm --no-deps -T ai-job python -m pipeline.law_sync --target law --law 0
 
 판정 카드가 인용하는 건 소득세법(001565)과 시행령(003956)뿐이라 두 법령만 받는다. RAG 임베딩(`pipeline.reindex`)은
 규칙 초안 생성에만 쓰여 사용자 흐름에는 필요 없다.
+
+## 자동 배포 (VM 이 가져가는 방식)
+
+`develop` 에 push 되면 `.github/workflows/pickle-images.yml` 이 backend, ai, web, postgres 이미지를 빌드해
+`ghcr.io/<owner>/<repo>/<이름>:<커밋 SHA>` 로 올린다. VM 의 systemd 타이머가 2분마다 `deploy/pickle/poll.sh` 를 돌려
+`develop` 의 새 커밋을 보고, 그 커밋의 이미지 네 개가 모두 있으면 받아서 `up.sh` 로 띄운다. 이미지가 아직 없으면(빌드 중)
+다음 차례에 다시 본다. VM 으로 들어오는 경로(SSH 포트포워딩 등)가 필요 없다.
+
+### VM 최초 준비 (웹 터미널)
+
+```bash
+# Docker Engine 과 Compose 플러그인: https://docs.docker.com/engine/install/ubuntu/
+# 메모리가 2 GiB 라 swap 을 둔다
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+
+sudo mkdir -p /opt/ktc4 /etc/ktc4
+sudo git clone https://github.com/<owner>/<repo>.git /opt/ktc4/repo
+sudo cp /opt/ktc4/repo/deploy/pickle/pickle.env.example /etc/ktc4/pickle.env
+sudo chmod 600 /etc/ktc4/pickle.env
+sudoedit /etc/ktc4/pickle.env      # IMAGE_PREFIX=ghcr.io/<owner>/<repo>, 비밀번호와 키
+
+sudo cp /opt/ktc4/repo/deploy/pickle/ktc4-pickle-poll.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now ktc4-pickle-poll.timer
+journalctl -u ktc4-pickle-poll.service -f
+```
+
+그다음 pickle 콘솔의 VM 「도메인·포트」에서 플랫폼 서브도메인을 `WEB_PORT`(기본 8080)에 연결한다.
+카카오 로그인을 쓰면 카카오 앱의 redirect URI 와 `APP_AUTH_KAKAO_REDIRECT_URI` 를 그 https 주소로 맞춘다.

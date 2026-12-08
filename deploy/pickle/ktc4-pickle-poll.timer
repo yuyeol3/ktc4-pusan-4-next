@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for a new ktc4 develop commit every 2 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+
+[Install]
+WantedBy=timers.target
