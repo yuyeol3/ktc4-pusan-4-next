@@ -55,6 +55,19 @@ interface UserFactRepository extends Repository<UserFactEntity, UUID> {
         @Param("factType") String factType
     );
 
+    @Query("""
+        select new com.ktc4.pusan4.judgment.persistence.UserFactRepository$MaxVersion(
+            fact.scopeKey, fact.factType, max(fact.version))
+        from UserFactEntity fact
+        where fact.userId = :userId
+          and fact.batchId = :batchId
+        group by fact.scopeKey, fact.factType
+        """)
+    List<MaxVersion> findMaxVersions(@Param("userId") UUID userId, @Param("batchId") UUID batchId);
+
+    record MaxVersion(String scopeKey, String factType, int maxVersion) {
+    }
+
     // app_user 는 매핑 엔티티가 없어 native 로 행을 잠근다(채번 직렬화용).
     // for no key update: 채번끼리는 여전히 상호배제하되, 키를 안 건드린다고 선언해
     // 같은 사용자의 자식행 INSERT(FK 검사의 for key share)를 막지 않는다.

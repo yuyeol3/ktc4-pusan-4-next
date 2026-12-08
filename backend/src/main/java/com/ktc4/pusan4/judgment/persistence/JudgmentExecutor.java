@@ -29,6 +29,8 @@ import java.util.UUID;
 @Service
 public class JudgmentExecutor {
 
+    private static final int REJUDGE_CHUNK = 1_000;
+
     private final RuleSet ruleSet;
     private final String rulesCommitSha;
     private final HolidayCalendar holidayCalendar;
@@ -137,9 +139,39 @@ public class JudgmentExecutor {
      */
     @Transactional
     public void rejudge(UUID userId, Map<UUID, JudgmentOrigin> origins, int contextVersion) {
+        if (origins.isEmpty()) {
+            return;
+        }
         BusinessContext context = contextService.version(userId, contextVersion);
         JudgmentReferences references = references();
-        origins.forEach((transactionId, origin) -> judge(transactionId, context, origin, references));
+        if (origins.size() == 1) {
+            Map.Entry<UUID, JudgmentOrigin> only = origins.entrySet().iterator().next();
+            judge(only.getKey(), context, only.getValue(), references);
+        } else {
+            rejudgeAll(origins, context, references);
+        }
         limitSettlement.settleAfterRejudge(userId, origins.keySet());
+    }
+
+    /**
+     * 여러 거래 재판정. 건마다 judge 를 부르면 쿼리마다 Hibernate 가 영속성 컨텍스트를 flush 해
+     * 거래 수의 제곱으로 느려진다(800건에 수 분). run 묶음 판정과 같이 saveAll 로 묶어 보낸다.
+     */
+    private void rejudgeAll(Map<UUID, JudgmentOrigin> origins, BusinessContext context, JudgmentReferences references) {
+        List<UUID> allIds = List.copyOf(origins.keySet());
+        for (int from = 0; from < allIds.size(); from += REJUDGE_CHUNK) {
+            List<UUID> chunk = allIds.subList(from, Math.min(from + REJUDGE_CHUNK, allIds.size()));
+            List<TransactionRecordEntity> transactions = transactionRepository.findAllByIdForUpdate(chunk);
+            if (transactions.size() != chunk.size()) {
+                throw new NoResultException("Some transactions do not exist");
+            }
+            judgmentService.saveAll(
+                transactions.stream()
+                    .map(transaction -> command(transaction, context, origins.get(transaction.id()), references))
+                    .toList(),
+                references.statuteVersions()
+            );
+            questionRepository.flushAndClear();
+        }
     }
 }

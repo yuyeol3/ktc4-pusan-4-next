@@ -15,13 +15,14 @@ final class BatchUserFacts {
 
     private final UserFactPersistenceService userFactService;
     private final Map<UUID, Map<UserFact, UUID>> factIdsByBatchId = new HashMap<>();
+    private final Map<UUID, List<UserFact>> latestByBatchId = new HashMap<>();
 
     BatchUserFacts(UserFactPersistenceService userFactService) {
         this.userFactService = userFactService;
     }
 
     List<UserFact> latest(UUID userId, UUID batchId) {
-        return List.copyOf(factIds(userId, batchId).keySet());
+        return latestByBatchId.computeIfAbsent(batchId, id -> List.copyOf(factIds(userId, id).keySet()));
     }
 
     /** latest 로 받은 답의 행 id. 최신 답은 (scopeKey, factType) 마다 하나라 값으로 찾아도 겹치지 않는다. */

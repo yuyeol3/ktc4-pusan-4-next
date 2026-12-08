@@ -9,6 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +62,35 @@ public class UserFactPersistenceService {
             evidence
         ));
         return factId;
+    }
+
+    /**
+     * 같은 Batch 의 여러 답을 한 번에 저장한다. 사용자 락과 버전 조회를 그룹마다 반복하면
+     * 매 쿼리마다 영속성 컨텍스트가 flush 되어 그룹 수의 제곱으로 느려진다(일괄·묶음 응답).
+     */
+    @Transactional
+    public List<UUID> saveAll(UUID userId, UUID batchId, List<FactToSave> facts) {
+        if (facts.isEmpty()) {
+            return List.of();
+        }
+        userFactRepository.lockUser(userId).orElseThrow(NoResultException::new);
+        Map<List<String>, Integer> versions = new HashMap<>();
+        userFactRepository.findMaxVersions(userId, batchId)
+            .forEach(row -> versions.put(List.of(row.scopeKey(), row.factType()), row.maxVersion()));
+        List<UUID> ids = new ArrayList<>(facts.size());
+        for (FactToSave item : facts) {
+            List<String> key = List.of(item.fact().scopeKey(), item.fact().factType());
+            int version = versions.getOrDefault(key, 0) + 1;
+            versions.put(key, version);
+            UUID factId = uuidGenerator.generate();
+            userFactRepository.save(new UserFactEntity(
+                factId, userId, batchId, item.fact(), version, item.source(), item.evidence()));
+            ids.add(factId);
+        }
+        return ids;
+    }
+
+    public record FactToSave(UserFact fact, AnswerSource source, String evidence) {
     }
 
     /**
