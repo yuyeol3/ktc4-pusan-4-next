@@ -46,25 +46,23 @@ $C run --rm --no-deps -T ai-job python -m pipeline.law_sync --target law --law 0
 `develop` 의 새 커밋을 보고, 그 커밋의 이미지 네 개가 모두 있으면 받아서 `up.sh` 로 띄운다. 이미지가 아직 없으면(빌드 중)
 다음 차례에 다시 본다. VM 으로 들어오는 경로(SSH 포트포워딩 등)가 필요 없다.
 
-### VM 최초 준비 (웹 터미널)
+### VM 최초 준비
+
+VM 의 sudo 는 비밀번호가 필요해서, 처음 한 번은 사람이 `vm-setup.sh` 를 sudo 로 돌린다.
+Docker 와 swap, repo, `/etc/ktc4/pickle.env`, 배포 타이머를 한 번에 준비하고, 로그인 사용자를 docker 그룹에 넣는다.
+그 뒤 점검과 법령 받기는 SSH 로 sudo 없이 한다.
 
 ```bash
-# Docker Engine 과 Compose 플러그인: https://docs.docker.com/engine/install/ubuntu/
-# 메모리가 2 GiB 라 swap 을 둔다
-sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
-echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
-
-sudo mkdir -p /opt/ktc4 /etc/ktc4
-sudo git clone https://github.com/yuyeol3/ktc4-pusan-4-next.git /opt/ktc4/repo
-sudo cp /opt/ktc4/repo/deploy/pickle/pickle.env.example /etc/ktc4/pickle.env
-sudo chmod 600 /etc/ktc4/pickle.env
-sudoedit /etc/ktc4/pickle.env      # IMAGE_PREFIX=ghcr.io/yuyeol3/ktc4-pusan-4-next, APP_AUTH_COOKIE_SECURE=true, 비밀번호와 키
-
-sudo cp /opt/ktc4/repo/deploy/pickle/ktc4-pickle-poll.* /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now ktc4-pickle-poll.timer
+# 로컬에서: 채운 env 와 스크립트를 VM 홈으로 보낸다(키는 콘솔 VM 상세 「SSH 클라이언트」에서 받는다)
+scp -i pickle-pusan4-demo.pem -o IdentitiesOnly=yes deploy/pickle/pickle.env deploy/pickle/vm-setup.sh pusan4-demo@ssh.pcl.kr:
+# VM 에서(웹 터미널이나 SSH): IMAGE_PREFIX, WEB_PORT=8080, APP_AUTH_COOKIE_SECURE=true 는 스크립트가 맞춘다
+sudo bash ~/vm-setup.sh ~/pickle.env ubuntu
 journalctl -u ktc4-pickle-poll.service -f
 ```
+
+VM 에서는 `llm.pcl.kr` 의 공인 주소로 https 가 닿지 않고 내부 주소로만 닿는다. `compose.yaml` 의 `ai` 에
+`extra_hosts` 로 내부 주소를 박아 두었다. 비서가 `AI 서버` 오류를 내면 VM 에서
+`getent hosts pickle.pusan.ac.kr` 의 10.x 주소가 바뀌지 않았는지 본다.
 
 그다음 pickle 콘솔의 VM 「도메인·포트」에서 플랫폼 서브도메인을 `WEB_PORT`(기본 8080)에 연결한다.
 첫 배포가 끝나면 법령 조문을 받는다(위 「법령 조문 채우기」, VM 의 DB 는 로컬과 따로다). 법령 OC 에 VM 이 밖으로 나가는 IP
