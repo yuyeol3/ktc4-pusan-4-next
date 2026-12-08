@@ -117,7 +117,8 @@ def _turn(message: str, history: list[dict], context: dict, backend, api: OpenAI
     messages = [{"role": "system", "content": f"{SYSTEM}\n{where}"}, *history, {"role": "user", "content": message}]
     # 게이트웨이는 OpenAI 가 아닌 공급자 모델(Haiku 등)에 strict 를 막는다(400). 인자 검사는 도구가 똑같이 한다.
     specs = tool_specs(names, strict=model.startswith("openai/"))
-    sources = [*user_texts, where]
+    sources = turn.sources
+    sources.append(where)
     deadline = time.monotonic() + DEADLINE
     rounds = rejected = 0
     for _ in range(MAX_CALLS):

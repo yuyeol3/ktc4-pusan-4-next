@@ -322,3 +322,20 @@ def test_answer_label_matches_frontend():
         body = src[start:src.index("};", start)]
         pairs.update(re.findall(r"^\s*'?([^':/\n]+?)'?:\s*'([^']+)'", body, re.MULTILINE))
     assert pairs == ANSWER_LABEL
+
+
+def test_세무대리인_질문_문구의_숫자와_조문도_검사한다():
+    t = turn(user="스타벅스 결제 경비로 돼요? 제27조 적용되나요?")
+    t.sources.append('{"amount": 12800}')
+    quote = "스타벅스 결제 경비로 돼요"
+
+    made_up = t.run("add_handoff_note", {"text": "스타벅스 45,000원 결제를 경비로 처리할 수 있는지", "transactions": [], "quote": quote})
+    assert made_up["error"] == "UNVERIFIED_TEXT" and "45,000" in made_up["message"]
+    korean = t.run("add_handoff_note", {"text": "스타벅스 사만 오천 원 결제를 경비로 처리할 수 있는지", "transactions": [], "quote": quote})
+    assert korean["error"] == "UNVERIFIED_TEXT"
+    article = t.run("add_handoff_note", {"text": "소득세법 제33조가 적용되는지", "transactions": [], "quote": quote})
+    assert article["error"] == "UNVERIFIED_TEXT" and "제33조" in article["message"]
+    assert not t.proposals
+
+    t.add_handoff_note("스타벅스 12,800원 결제에 소득세법 제27조가 적용되는지", [], quote)
+    assert t.proposals[0]["text"] == "스타벅스 12,800원 결제에 소득세법 제27조가 적용되는지"

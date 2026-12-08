@@ -11,6 +11,8 @@ from urllib.error import HTTPError, URLError
 
 import yaml
 
+from assistant.validate import fact_problems
+
 LIST_LIMIT = 20
 SHOWN_TRANSACTIONS = 5
 PAGE_SIZE = 100
@@ -232,13 +234,17 @@ def what(transactions: list[dict], total: int) -> str:
 
 
 class Turn:
-    """대화 한 턴의 도구 실행. 별칭표, 근거 확인 기록, 받은 조문, 제안 카드를 턴이 끝날 때까지 들고 있는다."""
+    """대화 한 턴의 도구 실행. 별칭표, 근거 확인 기록, 받은 조문, 제안 카드를 턴이 끝날 때까지 들고 있는다.
+
+    sources 는 숫자 검증의 출처(사용자 메시지, 화면 맥락, 도구 결과)다. 에이전트가 도구 결과를 받을 때마다 더한다.
+    """
 
     def __init__(self, backend, context: dict, user_texts: list[str], tools: list[str]):
         self.be = backend
         self.batch = context.get("batchId")
         self.year = context.get("year")
         self.user_texts = user_texts
+        self.sources: list[str] = list(user_texts)
         self.tools = tools
         self.refs: dict[str, dict] = {}
         self._keys: dict[tuple[str, str], str] = {}
@@ -504,6 +510,11 @@ class Turn:
         text = (text or "").strip()
         if not text or len(text) > NOTE_CHARS:
             raise Reject("BAD_TEXT", f"질문은 1~{NOTE_CHARS}자로 쓰세요.")
+        # 카드 문구는 답 본문의 검증을 거치지 않고 그대로 세무대리인에게 간다. 숫자와 조문을 여기서 본다.
+        # 조문은 판정에서 받은 것에 더해 사용자가 직접 말한 것도 물을 수 있다.
+        reasons = fact_problems(text, self.sources, self.citations + self.user_texts)
+        if reasons:
+            raise Reject("UNVERIFIED_TEXT", " ".join(reasons))
         ids = [self._get(r, "t", "거래")["id"] for r in transactions or []]
         return self._propose({"kind": "handoff_note", "text": text, "transactionIds": ids,
                               "card": f"세무대리인 질문 추가: {text}"})
