@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -172,9 +173,9 @@ public class QuestionAnswerService {
                 "모든 대상 질문이 허용하는 값이 아닙니다.");
         }
 
-        List<Answered> answered = targets.stream()
-            .map(group -> record(userId, batchId, group.groupKey(), factType, value, source, null))
-            .toList();
+        List<Answered> answered = recordAll(userId, batchId, targets.stream()
+            .map(group -> new AnswerToRecord(group.groupKey(), factType, value, source, null))
+            .toList());
         int rejudged = rejudge(userId, answered);
         // 재판정은 다른 revision 의 대기 질문을 bulk update 로 취소한다(DB 에만 반영). 앞에서 읽은 질문 엔티티가
         // PENDING 으로 남아 있으면 미해소 집계에 섞이므로, 반영한 뒤 비우고 다시 읽는다.
@@ -229,16 +230,66 @@ public class QuestionAnswerService {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "QUESTIONS_FROM_DIFFERENT_BATCHES",
                 "서로 다른 업로드의 질문을 함께 답할 수 없습니다.");
         }
-        List<Answered> answered = new ArrayList<>();
+        UUID batchId = firsts.getFirst().batchId();
+        List<AnswerToRecord> toRecord = new ArrayList<>(answers.size());
         for (int i = 0; i < answers.size(); i++) {
             BatchAnswer answer = answers.get(i);
             AnswerTarget first = firsts.get(i);
-            answered.add(record(userId, first.batchId(), first.question().groupKey(), first.question().factType(),
+            toRecord.add(new AnswerToRecord(
+                first.question().groupKey(), first.question().factType(),
                 answer.value(), answer.source(), answer.evidence()));
         }
+        List<Answered> answered = recordAll(userId, batchId, toRecord);
         int rejudged = rejudge(userId, answered);
         return new BatchAnswerResult(answered.stream().mapToInt(Answered::questionCount).sum(),
             answered.stream().map(Answered::factId).toList(), rejudged);
+    }
+
+    /**
+     * 같은 Batch 의 여러 그룹 답을 한 번에 기록한다. 그룹마다 UserFact 저장·형제 조회를 부르면
+     * 쿼리마다 Hibernate 가 영속성 컨텍스트를 flush 해 그룹 수의 제곱으로 느려진다.
+     */
+    private List<Answered> recordAll(UUID userId, UUID batchId, List<AnswerToRecord> items) {
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        Map<List<String>, List<AnswerTarget>> siblingsByKey = questionRepository.findNonCanceledInBatch(batchId)
+            .stream()
+            .collect(Collectors.groupingBy(
+                target -> List.of(target.question().groupKey(), target.question().factType())));
+        Map<String, List<UUID>> merchantTargets = new HashMap<>();
+        for (AnswerToRecord item : items) {
+            if (item.groupKey().startsWith(MERCHANT_SCOPE)) {
+                String merchant = item.groupKey().substring(MERCHANT_SCOPE.length());
+                merchantTargets.computeIfAbsent(
+                    merchant, name -> transactionRepository.findJudgedTargetIdsByMerchant(batchId, name));
+            }
+        }
+        List<UUID> factIds = userFactService.saveAll(userId, batchId, items.stream()
+            .map(item -> new UserFactPersistenceService.FactToSave(
+                new UserFact(item.groupKey(), item.factType(), Map.of("value", item.value())),
+                item.source(),
+                item.evidence()))
+            .toList());
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        List<Answered> answered = new ArrayList<>(items.size());
+        for (int i = 0; i < items.size(); i++) {
+            AnswerToRecord item = items.get(i);
+            UUID factId = factIds.get(i);
+            List<AnswerTarget> siblings = siblingsByKey.getOrDefault(
+                List.of(item.groupKey(), item.factType()), List.of());
+            siblings.forEach(sibling -> sibling.question().recordAnswer(factId, now));
+            Set<UUID> targets = new HashSet<>();
+            siblings.forEach(sibling -> targets.add(sibling.transactionId()));
+            if (item.groupKey().startsWith(MERCHANT_SCOPE)) {
+                targets.addAll(merchantTargets.getOrDefault(
+                    item.groupKey().substring(MERCHANT_SCOPE.length()), List.of()));
+            }
+            answered.add(new Answered(factId, siblings.size(), targets, contextVersion(siblings)));
+        }
+        // 새 UserFact 와 ANSWERED 전환을 DB 에 반영하고 영속성 컨텍스트를 비워 재판정 쿼리가 밀리지 않게 한다.
+        questionRepository.flushAndClear();
+        return answered;
     }
 
     /**
@@ -328,6 +379,11 @@ public class QuestionAnswerService {
                 || !target.question().factType().equals(first.question().factType()))) {
             throw new ApiException(HttpStatus.CONFLICT, "QUESTION_GROUP_MISMATCH", "서로 다른 질문을 함께 답할 수 없습니다.");
         }
+    }
+
+    private record AnswerToRecord(
+        String groupKey, String factType, String value, AnswerSource source, String evidence
+    ) {
     }
 
     private record Answered(UUID factId, int questionCount, Set<UUID> transactionIds, int contextVersion) {

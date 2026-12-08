@@ -26,6 +26,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -722,6 +724,37 @@ class QuestionAnswerIntegrationTest {
         assertThat(jdbcTemplate.queryForList(
             "select distinct source from user_fact where batch_id = ?", String.class, batchId))
             .containsExactly("ASSISTANT");
+    }
+
+    @Test
+    void bulk_answer_rejudges_hundreds_of_groups_in_batches() throws Exception {
+        // given: 같은 가맹점의 거래 단위 질문 250건 (이전 1건씩 재판정은 영속성 컨텍스트 flush 제곱으로 수 분 걸렸다)
+        Map<UUID, JudgmentOrigin> origins = new TreeMap<>();
+        JudgmentOrigin runOrigin = new JudgmentOrigin(JudgmentOriginType.RUN, runId);
+        for (int i = 0; i < 250; i++) {
+            origins.put(insertTransaction("편의점", "CU", 4_500L), runOrigin);
+        }
+        executor.rejudge(USER_ID, origins, context.version());
+
+        // when
+        long startedAt = System.nanoTime();
+        mockMvc.perform(post("/api/v1/questions/bulk-answer").contentType(MediaType.APPLICATION_JSON).content("""
+                {"batchId": "%s", "factType": "용도", "answer": {"value": "개인"},
+                 "merchants": ["CU"], "source": "ASSISTANT"}
+                """.formatted(batchId)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.answeredCount").value(250))
+            .andExpect(jsonPath("$.rejudgedTransactionCount").value(250))
+            .andExpect(jsonPath("$.unresolved.count").value(0));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+        // then: 250건 모두 불가로 재판정되고 10초 안에 끝난다
+        assertThat(elapsedMs).isLessThan(10_000L);
+        assertThat(jdbcTemplate.queryForObject("""
+            select count(*) from transaction t
+            join judgment j on j.id = t.current_judgment_id
+            where t.batch_id = ? and j.verdict = 'UNAVAILABLE' and j.revision = 2
+            """, Integer.class, batchId)).isEqualTo(250);
     }
 
     @Test
