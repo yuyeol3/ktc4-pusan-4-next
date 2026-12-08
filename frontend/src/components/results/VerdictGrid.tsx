@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { formatNumber } from '../../utils/format';
 import { fitLayout, ROWS, type CellState, type GridCell } from './verdictCells';
@@ -133,39 +133,18 @@ export function VerdictGrid({
     // 사라진 칸은 잊는다. 같은 칸이 같은 상태로 돌아오면 다시 뒤집힌다
     for (const id of [...motionOf.current.keys()]) if (!live.has(id)) motionOf.current.delete(id);
   });
-  const [tip, setTip] = useState<{index: number;x: number;y: number;} | null>(null);
-  const tipRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    // 말풍선은 칸 가운데에 두되 화면 양끝에서 8px 안쪽으로 붙잡는다. 맨 왼쪽 칸에서 글자 앞이 잘렸다
-    const element = tipRef.current;
-    if (!tip || !element) return;
-    const width = element.offsetWidth;
-    const max = document.documentElement.clientWidth - width - 8;
-    element.style.left = `${Math.max(8, Math.min(tip.x - width / 2, max))}px`;
-  }, [tip]);
-
-  const cellAt = (target: EventTarget | null) => {
-    const element = target instanceof Element ? target.closest<HTMLElement>('[data-cell]') : null;
-    const index = element ? Number(element.dataset.cell) : NaN;
-    return Number.isNaN(index) || !element ? null : { index, element };
-  };
+  const strip = useRef<HTMLDivElement>(null);
 
   const summary = counts.map(({ state, count }) => `${LABEL[state]} ${formatNumber(count)}건`).join(', ');
 
   return (
     <div ref={box} className={className}>
       <div
+        ref={strip}
         role="img"
         aria-label={summary}
         // 띠로 쌓으면 달마다 한 줄씩 아래로 놓는다
         className={layout?.mode === 'stack' ? 'flex flex-col gap-y-3' : 'flex flex-wrap gap-x-6 gap-y-4'}
-        onPointerOver={(event) => {
-          const found = cellAt(event.target);
-          if (!found || !cells[found.index]?.tip) return setTip(null);
-          const rect = found.element.getBoundingClientRect();
-          setTip({ index: found.index, x: rect.left + rect.width / 2, y: rect.top });
-        }}
-        onPointerLeave={() => setTip(null)}
         onClick={(event) => {
           const found = cellAt(event.target);
           if (found && onSelect) onSelect(cells[found.index].key);
@@ -219,22 +198,66 @@ export function VerdictGrid({
         </ul>
       }
 
-      {tip && cells[tip.index]?.tip && typeof document !== 'undefined' &&
-      createPortal(
-        <div
-          ref={tipRef}
-          role="tooltip"
-          className="pointer-events-none fixed z-50 max-w-64 -translate-y-full rounded-xl bg-ink px-3 py-2 text-caption text-white"
-          style={{ top: tip.y - 8 }}>
-
-            {cells[tip.index].tip?.map((line, index) =>
-          <p key={index} className={cn('whitespace-nowrap tabular-nums', index === 0 ? 'font-bold' : 'text-white/80')}>
-                {line}
-              </p>
-          )}
-          </div>,
-        document.body
-      )}
+      <CellTip cells={cells} strip={strip} />
     </div>);
 
+}
+
+function cellAt(target: EventTarget | null) {
+  const element = target instanceof Element ? target.closest<HTMLElement>('[data-cell]') : null;
+  const index = element ? Number(element.dataset.cell) : NaN;
+  return Number.isNaN(index) || !element ? null : { index, element };
+}
+
+/**
+ * 칸에 올린 말풍선. 커서가 칸을 옮길 때 이것만 다시 그린다 — 띠는 칸이 1만 개면 다시 그리는 데 약 34ms 라
+ * 휠로 내릴 때 커서 밑 칸이 바뀔 때마다 스크롤이 끊겼다
+ */
+function CellTip({ cells, strip }: {cells: GridCell[];strip: RefObject<HTMLDivElement>;}) {
+  const [tip, setTip] = useState<{index: number;x: number;y: number;} | null>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const element = strip.current;
+    if (!element) return;
+    const over = (event: PointerEvent) => {
+      const found = cellAt(event.target);
+      if (!found || !cells[found.index]?.tip) return setTip(null);
+      const rect = found.element.getBoundingClientRect();
+      setTip({ index: found.index, x: rect.left + rect.width / 2, y: rect.top });
+    };
+    const leave = () => setTip(null);
+    element.addEventListener('pointerover', over);
+    element.addEventListener('pointerleave', leave);
+    return () => {
+      element.removeEventListener('pointerover', over);
+      element.removeEventListener('pointerleave', leave);
+    };
+  }, [cells, strip]);
+
+  useLayoutEffect(() => {
+    // 말풍선은 칸 가운데에 두되 화면 양끝에서 8px 안쪽으로 붙잡는다. 맨 왼쪽 칸에서 글자 앞이 잘렸다
+    const element = tipRef.current;
+    if (!tip || !element) return;
+    const width = element.offsetWidth;
+    const max = document.documentElement.clientWidth - width - 8;
+    element.style.left = `${Math.max(8, Math.min(tip.x - width / 2, max))}px`;
+  }, [tip]);
+
+  if (!tip || !cells[tip.index]?.tip || typeof document === 'undefined') return null;
+  return createPortal(
+    <div
+      ref={tipRef}
+      role="tooltip"
+      className="pointer-events-none fixed z-50 max-w-64 -translate-y-full rounded-xl bg-ink px-3 py-2 text-caption text-white"
+      style={{ top: tip.y - 8 }}>
+
+      {cells[tip.index].tip?.map((line, index) =>
+      <p key={index} className={cn('whitespace-nowrap tabular-nums', index === 0 ? 'font-bold' : 'text-white/80')}>
+          {line}
+        </p>
+      )}
+    </div>,
+    document.body
+  );
 }
