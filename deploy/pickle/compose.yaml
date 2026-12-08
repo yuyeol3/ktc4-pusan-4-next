@@ -116,6 +116,9 @@ services:
     environment:
       <<: *ai-env
       BACKEND_BASE_URL: http://backend:8080/api/v1
+    # pickle VM 에서는 llm.pcl.kr 의 공인 주소(164.125.249.87)로 https 가 닿지 않고 내부 주소로만 닿는다(2026-12-08 VM 에서 curl 로 확인).
+    extra_hosts:
+      - "llm.pcl.kr:10.125.122.161"
     depends_on:
       postgres:
         condition: service_healthy
