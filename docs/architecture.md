@@ -202,7 +202,7 @@ flowchart TD
 ### 서버측 분류
 
 업로드한 거래는 PG 블록리스트 → `merchant_dict`(개인 먼저, 없으면 전역) → `keyword_rules.yaml` 순서로 백엔드가 분류한다.
-여기서도 못 잡은 가맹점만 모아 AI 서버 `POST /classify/merchants`에 한 번 묻고, AI 서버는 GPT-6 Luna의 `/decisions`로 답한다.
+여기서도 못 잡은 가맹점만 모아 AI 서버 `POST /classify/merchants`에 한 번 묻고, AI 서버는 GPT-6 Luna의 `/decisions`로 답한다. pickle 배포는 `/decisions`가 없어 자체 서빙 모델에 채팅으로 25개씩 묶어 묻는다(`CLASSIFY_API=chat`, `docs/category_decision_eval.md` 마지막 절).
 모델 호출은 DB 트랜잭션 밖에서 하고, 시간 초과·실패·기능 꺼짐이면 모델 없이 업로드한다.
 
 - **분류 확인**: 모델이 답한 가맹점도 지금처럼 `미분류` + 분류 확인이고, 모델 후보를 최대 3개 `suggestedCategories`로 보여 준다(`api.md` §3.5).
