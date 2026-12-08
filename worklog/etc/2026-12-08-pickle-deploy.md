@@ -49,3 +49,8 @@
 - `pickle.env.example` 의 `CLASSIFY_ENABLED` 를 true 로 했다. 비어 있으면 backend 기본값(false)이라 LLM 분류가 꺼진다. 예시 주석의 "비서와 분류만 켠다"와 값이 어긋나 있었다.
 - 사용자가 로컬 `pickle.env` 에 넣은 법령 OC 로 `law_sync` 가 돌았다(현행 4,944행, 2024-01-01 이후 지난 시행판 6,404행). pickle LLM 키로 비서, 분류 설정 각각 짧은 요청이 응답했다(`openai/gpt-6-luna`).
 - VM 의 DB 는 따로라 VM 에서도 `law_sync` 를 돌려야 한다. OC 에 VM 의 IP 도 등록되어 있어야 한다.
+
+## 16:20 pickle VM 준비 문서 보강
+
+- 브랜치: docs/pickle-vm-steps, 커밋 b0b26a4a
+- VM 준비 절의 `<owner>/<repo>` 를 실제 repo 로 채우고, 첫 배포 뒤 VM 에서 법령 조문을 받는 단계와 OC 에 VM IP 를 등록해야 한다는 점을 더했다. VM 의 DB 는 로컬과 따로라 로컬에서 받은 조문은 VM 에 없다.
