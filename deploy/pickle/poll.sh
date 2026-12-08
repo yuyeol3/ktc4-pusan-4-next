@@ -12,9 +12,19 @@ current_file=/opt/ktc4/current-sha
 exec 9>/run/lock/ktc4-pickle.lock
 flock -n 9 || exit 0
 
-git -C "$repo" fetch -q --depth 1 origin "$branch"
+git -C "$repo" fetch -q --depth 50 origin "$branch"
 sha=$(git -C "$repo" rev-parse FETCH_HEAD)
-[[ $sha == "$(cat "$current_file" 2>/dev/null || true)" ]] && exit 0
+current=$(cat "$current_file" 2>/dev/null || true)
+[[ $sha == "$current" ]] && exit 0
+
+# 문서만 바뀌었으면 다시 띄우지 않는다. 다시 띄우면 backend 가 뜨는 15~30초 동안 사이트가 끊긴다.
+if [[ -n $current ]] && git -C "$repo" cat-file -e "$current^{commit}" 2>/dev/null     && git -C "$repo" diff --quiet "$current" "$sha" -- . ':(exclude)docs' ':(exclude)worklog'; then
+    git -C "$repo" checkout -q --force --detach "$sha"
+    printf '%s
+' "$sha" > "$current_file"
+    echo "docs only $sha"
+    exit 0
+fi
 
 prefix=$(sed -n 's/^IMAGE_PREFIX=//p' "$env_file")
 for name in backend ai web postgres; do
