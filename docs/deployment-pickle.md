@@ -7,7 +7,7 @@ AWS 운영(docs/deployment.md)이 끝나 부산대 pickle VM 에 임시로 올�
 | | AWS 운영 | pickle |
 |---|---|---|
 | 서버 | EC2 t3.medium(2 vCPU, 4 GiB) | VM 1 vCPU, 2 GiB, 디스크 32 GiB, 2026-12-28 까지 |
-| 배포 | release push → ECR → SSM → blue/green | 로컬에서 빌드한 이미지를 VM 으로 옮기고 `up.sh` |
+| 배포 | release push → ECR → SSM → blue/green | develop push → GHCR → VM 이 2분마다 가져가 `up.sh`(아래 자동 배포) |
 | TLS | Caddy 가 인증서 발급 | pickle 플랫폼 서브도메인이 https 를 끝내고 VM 의 HTTP 포트(`WEB_PORT`)로 넘긴다 |
 | 로그, 백업, 모니터링 | CloudWatch, S3 | json-file 만. 백업과 모니터링 없음 |
 | LLM | 캠프 게이트웨이 | pickle 게이트웨이 `https://llm.pcl.kr/v1`(유료 모델 총액 한도가 있다) |
