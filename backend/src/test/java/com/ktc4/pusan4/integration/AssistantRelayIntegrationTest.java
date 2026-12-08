@@ -25,6 +25,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -60,6 +62,8 @@ class AssistantRelayIntegrationTest {
     static void assistantServer(DynamicPropertyRegistry registry) {
         registry.add("app.assistant.base-url", () -> "http://localhost:" + AI.getAddress().getPort());
         registry.add("app.assistant.read-timeout", () -> "1s");
+        registry.add("app.assistant.daily-tokens-per-user", () -> "5000");
+        registry.add("app.assistant.daily-tokens-total", () -> "8000");
     }
 
     @Autowired
@@ -163,6 +167,37 @@ class AssistantRelayIntegrationTest {
     }
 
     @Test
+    void the_tokens_a_turn_used_count_toward_today_and_are_not_shown() throws Exception {
+        chat(null, "{\"message\": \"안녕\"}")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.tokens").doesNotExist());
+
+        assertThat(redis.opsForValue().get(userTokensKey(TestUser.ID))).isEqualTo("1234");
+        assertThat(redis.opsForValue().get(totalTokensKey())).isEqualTo("1234");
+    }
+
+    @Test
+    void a_used_up_daily_token_budget_stops_the_turn_before_the_ai_server() throws Exception {
+        // given: 이 사용자가 오늘 한도(5,000)를 다 썼다
+        redis.opsForValue().set(userTokensKey(TestUser.ID), "5000");
+
+        chat(null, "{\"message\": \"안녕\"}")
+            .andExpect(status().isTooManyRequests())
+            .andExpect(jsonPath("$.code").value("ASSISTANT_RATE_LIMITED"))
+            .andExpect(header().exists("Retry-After"));
+
+        // given: 다른 사용자들이 서비스 전체 한도(8,000)를 다 썼다
+        redis.delete(userTokensKey(TestUser.ID));
+        redis.opsForValue().set(totalTokensKey(), "8000");
+
+        chat(null, "{\"message\": \"안녕\"}")
+            .andExpect(status().isTooManyRequests())
+            .andExpect(jsonPath("$.code").value("ASSISTANT_RATE_LIMITED"));
+
+        assertThat(AI_CALLS.get()).isZero();
+    }
+
+    @Test
     void invalid_turns_are_rejected_before_the_ai_server() throws Exception {
         chat(null, "{\"message\": \"\"}")
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
@@ -177,6 +212,14 @@ class AssistantRelayIntegrationTest {
     private ResultActions chat(String authorization, String body) throws Exception {
         var request = post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content(body);
         return mockMvc.perform(authorization == null ? request : request.header("Authorization", authorization));
+    }
+
+    private static String userTokensKey(UUID userId) {
+        return "assistant:tokens:user:" + userId + ":" + LocalDate.now(ZoneId.of("Asia/Seoul"));
+    }
+
+    private static String totalTokensKey() {
+        return "assistant:tokens:all:" + LocalDate.now(ZoneId.of("Asia/Seoul"));
     }
 
     private UUID insertBatch(UUID ownerId) {
@@ -204,7 +247,7 @@ class AssistantRelayIntegrationTest {
                 }
                 byte[] body = (status == 200
                     ? "{\"answer\": \"확인했습니다.\", \"proposals\": [{\"kind\": \"answer\", \"card\": \"…\"}], "
-                        + "\"traceId\": \"trace-1\"}"
+                        + "\"traceId\": \"trace-1\", \"tokens\": 1234}"
                     : "{\"detail\": \"ASSISTANT_BUSY\"}").getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 if (status == 429) {

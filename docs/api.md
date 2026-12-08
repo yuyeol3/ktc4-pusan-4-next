@@ -2994,6 +2994,7 @@ Question을 삭제하지 않고 상태를 남겨 판정 이력을 보존한다.
 
 - AI 서버에는 요청의 `Authorization` 헤더만 함께 넘긴다. AI 서버의 조회 도구는 이 토큰으로 공개 API 를 불러, 사용자 본인 권한 밖을 읽지 못한다.
 - 사용자마다 동시 1턴, 분당 10턴, 하루(한국 시각) 100턴이다. 넘으면 `429 ASSISTANT_RATE_LIMITED`와 `Retry-After`(초)를 준다. AI 서버 전체 한도(8턴)에 걸려도 같다.
+- 하루(한국 시각) LLM 토큰도 사용자별, 서비스 전체로 센다(`app.assistant.daily-tokens-per-user`, `daily-tokens-total`). 다 쓰면 같은 `429 ASSISTANT_RATE_LIMITED`이고 `Retry-After`는 한국 자정까지다. 쓴 토큰은 AI 서버 응답의 `tokens`로 받으며 화면에는 넘기지 않는다.
 - AI 서버에 닿지 못하거나 응답이 40초를 넘으면 `503 ASSISTANT_UNAVAILABLE`.
 
 ---

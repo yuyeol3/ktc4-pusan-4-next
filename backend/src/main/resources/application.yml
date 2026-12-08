@@ -65,6 +65,11 @@ app:
     base-url: ${ASSISTANT_SERVER_URL:http://localhost:8000}
     connect-timeout: 3s
     read-timeout: 40s
+    # 하루(한국 시각) LLM 토큰 한도(AssistantTokenBudget). 값은 pickle LLM 게이트웨이 기준이다(2026-12): 하루 100만 토큰,
+    # 유료 모델 총액 $10. 평가 셋 6턴 실측이 턴당 약 2,300~8,200 토큰(평균 약 5,800)이라 사용자 하루 10만은 대략 15~40턴이다.
+    # 전체 한도는 게이트웨이 하루 한도보다 낮춰 평가, 시험 호출 몫을 남긴다.
+    daily-tokens-per-user: ${ASSISTANT_DAILY_TOKENS_PER_USER:100000}
+    daily-tokens-total: ${ASSISTANT_DAILY_TOKENS_TOTAL:700000}
   # 가맹점 분류 모델 (docs/backend_api_plan.md B10). AI 서버 POST /classify/merchants 에 사전·키워드로 못 잡은 가맹점만 보낸다.
   # 기본은 꺼 둔다. 운영은 CLASSIFY_ENABLED 로 켠다(deploy/compose.yaml).
   # read-timeout 은 AI 서버 마감(8초)에 여유를 더한다. 넘거나 실패하면 모델 없이 업로드한다(미분류 + 분류 확인).

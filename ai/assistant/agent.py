@@ -23,6 +23,9 @@ MAX_ROUNDS = 5   # 도구 호출 라운드
 MAX_CALLS = 8    # LLM 호출(검증 재시도 포함)
 DEADLINE = 30    # 초
 RETRIES = 3      # 최종 답 검증 시도
+# 대화 기록은 최근 것부터 이 글자 수까지만 모델에 보낸다. 기록은 매 LLM 호출에 다시 실리므로(한 턴 최대 MAX_CALLS 번)
+# 길게 두면 한 턴의 토큰이 그만큼 곱으로 는다. 요청 한도(20개 x 2,000자)를 다 보내면 한 턴이 수십만 토큰이 될 수 있다.
+HISTORY_CHARS = 6000
 FALLBACK = "지금은 답을 만들지 못했습니다. 잠시 뒤 다시 물어봐 주시거나 화면 안내를 따라 진행해 주십시오."
 SYSTEM = """너는 경비판정 서비스의 비서 Really다. 아래 규칙을 반드시 지킨다.
 1. 판정은 룰엔진이 한다. 너는 경비 인정 여부를 판단하지 않는다.
@@ -87,25 +90,41 @@ def mark(obs, out: dict) -> None:
 
 def run_turn(message: str, history: list[dict], context: dict, auth: str | None, session_id: str | None = None,
              backend=None, api: OpenAI | None = None, tags: list[str] | None = None) -> dict:
-    """answer, proposals, traceId 와 평가용 calls(도구 이름, 인자, 결과)를 돌려준다."""
+    """answer, proposals, traceId, 이 턴에 쓴 토큰 합(tokens)과 평가용 calls(도구 이름, 인자, 결과)를 돌려준다.
+
+    tokens 는 백엔드가 사용자별, 전체 하루 사용량으로 센다. 실패한 턴도 그때까지 쓴 만큼 센다.
+    """
     lf = get_client()
     calls: list[tuple[str, str | None, dict]] = []
+    tokens = [0]
+    history = recent(history)
     with (lf.start_as_current_observation(name="assistant", as_type="agent",
                                           input={"message": message, "context": context}) as agent,
           propagate_attributes(trace_name="assistant", session_id=session_id, tags=["assistant", *(tags or [])])):
         try:
-            answer, proposals = _turn(message, history, context, backend or BackendClient(auth), api, calls)
+            answer, proposals = _turn(message, history, context, backend or BackendClient(auth), api, calls, tokens)
         except Exception:  # 비서가 실패해도 화면은 계속 써야 한다(QR-4)
             logger.exception("assistant turn failed")
             agent.update(level="ERROR")
             answer, proposals = FALLBACK, []
         agent.update(output={"answer": answer, "proposals": proposals})
         trace_id = lf.get_current_trace_id()
-    return {"answer": answer, "proposals": proposals, "traceId": trace_id, "calls": calls}
+    return {"answer": answer, "proposals": proposals, "traceId": trace_id, "calls": calls, "tokens": tokens[0]}
+
+
+def recent(history: list[dict]) -> list[dict]:
+    """최근 메시지부터 HISTORY_CHARS 안에 드는 만큼만 남긴다. 넘는 메시지 하나는 자르지 않고 그 앞까지 뺀다."""
+    kept, size = [], 0
+    for m in reversed(history):
+        size += len(m["content"])
+        if size > HISTORY_CHARS:
+            break
+        kept.append(m)
+    return kept[::-1]
 
 
 def _turn(message: str, history: list[dict], context: dict, backend, api: OpenAI | None,
-          calls: list) -> tuple[str, list[dict]]:
+          calls: list, tokens: list[int]) -> tuple[str, list[dict]]:
     model = settings.assistant_model
     if not model or (api is None and not (settings.assistant_api_key and settings.assistant_base_url)):
         return FALLBACK, []
@@ -127,6 +146,8 @@ def _turn(message: str, history: list[dict], context: dict, backend, api: OpenAI
             break
         res = api.chat.completions.create(model=model, messages=messages, tools=specs, name="assistant", timeout=remaining,
                                           tool_choice="none" if rounds >= MAX_ROUNDS else "auto", **sampling())
+        usage = getattr(res, "usage", None)
+        tokens[0] += usage.total_tokens if usage else 0
         msg = res.choices[0].message
         if msg.tool_calls and rounds < MAX_ROUNDS:
             rounds += 1
