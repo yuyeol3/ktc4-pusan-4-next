@@ -41,6 +41,7 @@ CATEGORIES = [
 ROUTES = {"/upload": "카드내역", "/preview": "분류 확인", "/interview": "사업자 문진", "/confirm": "판정 전 확인",
           "/results": "결과", "/questions": "질문", "/summary": "요약", "/transactions": "거래", "/uploads": "업로드 이력"}
 BULK_THRESHOLD = 5  # 질문 화면이 일괄 답변을 여는 기준과 같다(feature_f1_question_stack.md F1-c)
+SUMMARY_LIMIT = 30  # list_questions 의 by_merchant 줄 수. 건수가 많은 것부터
 NOTE_CHARS = 300
 MEMORY_REJECTED = {
     "FACT_LENGTH": f"fact 는 1~{FACT_CHARS}자 한 줄로 씁니다.",
@@ -74,7 +75,9 @@ def schema(props: dict) -> dict:
 TOOL_DEFS: dict[str, tuple[str, dict]] = {
     "get_status": ("지금 업로드의 진행 상황과 다음 할 일을 가져온다.", {}),
     "list_questions": (
-        "답하지 않은 질문 그룹과 각 그룹의 지난번 답(previous)을 가져온다. presumed_personal 이 true 면 소명 대기다.",
+        ("답하지 않은 질문 그룹과 각 그룹의 지난번 답(previous)을 가져온다. presumed_personal 이 true 면 소명 대기다. "
+         "by_merchant 는 groups 와 달리 잘리지 않은 남은 질문 전체를 질문 종류와 가맹점별로 서버가 센 것이다. "
+         "presumed 가 true 인 줄은 소명 대기라 propose_answers 에 담기지 않는다."),
         {"merchant": nullable("string", "가맹점 이름 일부"), "date": nullable("string", "승인일 YYYY-MM-DD")},
     ),
     "find_transactions": (
@@ -116,6 +119,18 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
          "basis": {"type": "string", "enum": ["user_said", "previous_answer"]},
          "quote": nullable("string", "basis=user_said 일 때 사용자 메시지에서 그대로 인용한 문장")},
     ),
+    "propose_answers": (
+        ("사용자가 가맹점별로 답을 말하면 그 가맹점의 같은 종류(fact_type) 남은 질문에 그 답을 넣는 카드 한 장을 만든다. "
+         "사용자가 한 메시지에서 가맹점 두 곳 이상을 말하면 propose_answer 를 여러 번 부르지 말고 이 도구 한 번에 담는다. 소명 대기 질문은 담지 않는다. 각 quote 에 그 가맹점 이름이 있어야 한다."),
+        {"answers": {"type": "array", "description": "가맹점마다 하나", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["merchant", "fact_type", "value", "quote"],
+            "properties": {
+                "merchant": {"type": "string", "description": "by_merchant 의 merchant 그대로"},
+                "fact_type": {"type": "string", "description": "by_merchant 의 fact_type"},
+                "value": {"type": "string", "description": "선택지 중 하나"},
+                "quote": {"type": "string", "description": "사용자 메시지에서 그대로 인용한, 그 가맹점을 말한 부분"}}}}},
+    ),
     "propose_bulk_answer": (
         "남은 질문 중 같은 종류(fact_type)의 질문 전부에 같은 답을 넣는 카드를 만든다. 사용자가 전부 같은 답이라고 직접 말했을 때만 쓴다.",
         {"fact_type": {"type": "string", "description": "list_questions 의 fact_type"},
@@ -154,11 +169,12 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
     ),
 }
 # 화면마다 9개 안팎으로 보여 준다. 도구가 많으면 모델이 고르기를 자주 틀린다.
-# memory 를 더해 질문 화면은 10개다. 기억은 화면과 상관없이 대화 중에 생긴다.
+# memory 를 더해 질문 화면은 10개였고, 남은 질문을 가맹점별로 한 번에 답하는 propose_answers 로 11개다.
+# 기억은 화면과 상관없이 대화 중에 생긴다.
 COMMON_TOOLS = ["get_status", "get_help", "find_transactions", "get_judgment", "add_handoff_note", "propose_navigation",
                 "memory"]
 SCREEN_TOOLS = {
-    "/questions": ["list_questions", "propose_answer", "propose_bulk_answer"],
+    "/questions": ["list_questions", "propose_answer", "propose_answers", "propose_bulk_answer"],
     "/preview": ["list_unclassified", "propose_classification"],
     "/results": ["get_summary", "propose_override"],
 }
@@ -240,6 +256,31 @@ ANSWER_LABEL = {
 }
 
 
+def answers_card(items: list[dict], batch: str | None) -> dict:
+    """여러 질문 답 카드. 항목은 가맹점 조건(factType, merchant)이거나 질문 그룹(groups)이다. 조건은 적용할 때 서버가 푼다."""
+    return {"kind": "answers", "batchId": batch, "items": items,
+            "card": "질문 답변: " + ", ".join(f"{i['label']} '{shown(i['value'])}'" for i in items)}
+
+
+def merge_answers(proposals: list[dict], batch: str | None) -> list[dict]:
+    """한 답의 질문 답 카드는 한 장으로 모은다. 모델이 가맹점마다 propose_answer 를 따로 불러도 사용자는 [적용]을 한 번 누른다."""
+    answers = [p for p in proposals if p["kind"] in ("answer", "answers")]
+    if len(answers) < 2:
+        return proposals
+    items = [item for p in answers for item in (p["items"] if p["kind"] == "answers" else [
+        {"label": p["label"], "value": p["value"], "source": p["source"], "groups": [p["questionIds"]]}])]
+    at = proposals.index(answers[0])
+    rest = [p for p in proposals if p["kind"] not in ("answer", "answers")]
+    return [*rest[:at], answers_card(items, batch), *rest[at:]]
+
+
+def by_merchant(rows: list[dict]) -> list[dict]:
+    """질문 집계(GET /questions/summary)를 모델에 주는 모양으로. 서버가 건수 많은 순으로 준다."""
+    return [{"fact_type": r["factType"], "question": r["questionText"], "merchant": r["merchant"], "options": r["options"],
+             "groups": r["groupCount"], "count": r["questionCount"], "total_amount": r["totalAmount"],
+             "presumed": r["awaiting"]} for r in rows[:SUMMARY_LIMIT]]
+
+
 def shown(value: str) -> str:
     """카드에 쓰는 답 이름. 표에 없는 값도 가운뎃점은 쉼표로 바꾼다."""
     return ANSWER_LABEL.get(value, value.replace("·", ", "))
@@ -272,6 +313,9 @@ class Turn:
         self.tier_a: dict[str, str] = {}  # 지난번 답을 근거로 쓸 수 있는 그룹 ref → 그 값
         self.citations: list[str] = []
         self.proposals: list[dict] = []
+        self.proposed_q: set[str] = set()  # 이번 답에서 propose_answer 로 담은 질문 id
+        self.proposed_m: set[tuple[str, str]] = set()  # propose_answers 로 담은 (factType, merchant)
+        self.proposed_q_m: set[tuple[str, str]] = set()  # 비소명 대기 propose_answer 가 닿은 (factType, merchant)
         tid = context.get("transactionId")
         self.viewing = self._ref("t", tid, {"id": tid}) if tid else None
         # 기억 인용은 이번 턴 메시지와만 대조한다. 대화 기록은 브라우저가 보낸 것이라 고쳐 보낼 수 있다.
@@ -336,8 +380,18 @@ class Turn:
             "next": pick(p.get("next"), "step", "route", "label"),
         }
 
+    def _summary(self) -> list[dict]:
+        if not self.batch:
+            raise Reject("NO_BATCH", "지금 업로드가 정해지지 않아 남은 질문을 셀 수 없습니다.")
+        return self.be.get("/questions/summary", batchId=self.batch)["items"]
+
     def list_questions(self, merchant: str | None, date: str | None) -> dict:
-        groups, res = self._pages("/questions", batchId=self.batch, status="PENDING", grouped="true")
+        if merchant or date:
+            groups, res = self._pages("/questions", batchId=self.batch, status="PENDING", grouped="true")
+        else:
+            # 조건이 없으면 보여 줄 앞쪽만 읽는다. 전체 모습은 by_merchant 가 서버 집계로 준다
+            res = self.be.get("/questions", batchId=self.batch, status="PENDING", grouped="true", page=0, size=PAGE_SIZE)
+            groups = res["items"]
         try:
             suggestions = self.be.get("/questions/suggestions", batchId=self.batch)["items"]
             prev_of = {(s["groupKey"], s["factType"]): s for s in suggestions}
@@ -363,7 +417,10 @@ class Turn:
                 "transactions": [self._txn(t) for t in g["transactions"][:SHOWN_TRANSACTIONS]],
                 "previous": prev,
             })
-        result = {"unresolved": res["unresolved"], "total_groups": len(rows), "groups": out}
+        total = len(rows) if merchant or date else res["page"]["totalElements"]
+        result = {"unresolved": res["unresolved"], "total_groups": total, "groups": out}
+        if self.batch:
+            result["by_merchant"] = by_merchant(self._summary())
         if prev_of is None:
             result["previous_unavailable"] = True
         return result
@@ -446,7 +503,19 @@ class Turn:
         if not q or not any(q in norm(u) for u in self.user_texts):
             raise Reject("QUOTE_NOT_FOUND", "quote 가 사용자 메시지에 그대로 없습니다. 사용자가 한 말을 그대로 인용하세요.")
 
-    def _propose(self, card: dict) -> dict:
+    def _propose(self, card: dict, qids: set[str] | frozenset[str] = frozenset(),
+                 merchants: set[tuple[str, str]] | frozenset[tuple[str, str]] = frozenset(),
+                 touched_merchant: tuple[str, str] | None = None) -> dict:
+        # 같은 질문이 두 카드에 담기면 사용자가 같은 답을 두 번 누르게 된다. 카드 한 장에 다 담고 다른 카드를 또 만드는 일이 있었다.
+        # propose_answer 끼리는 질문 id 로, propose_answers 와 비소명 대기 propose_answer 는 (질문 종류, 가맹점)으로 겹침을 본다.
+        if (qids & self.proposed_q) or (touched_merchant and touched_merchant in self.proposed_m) or (
+            merchants & (self.proposed_m | self.proposed_q_m)
+        ):
+            raise Reject("ALREADY_PROPOSED", "이 질문은 이번 답에서 이미 카드에 담았습니다. 다시 만들지 않습니다.")
+        self.proposed_q |= qids
+        self.proposed_m |= merchants
+        if touched_merchant:
+            self.proposed_q_m.add(touched_merchant)
         self.proposals.append(card)
         return {"status": "proposed", "card": card["card"]}
 
@@ -466,30 +535,64 @@ class Turn:
             target(g["transactions"], quote, presumed)
         else:
             raise Reject("NO_BASIS", "basis 는 user_said 나 previous_answer 여야 합니다.")
+        label = what(g["transactions"], g["totalAmount"])
+        touched = None if presumed else (g["factType"], g["transactions"][0]["merchantNorm"])
         return self._propose({"kind": "answer", "questionIds": g["questionIds"], "value": value,
                               "source": "PREVIOUS_ANSWER" if basis == "previous_answer" else "ASSISTANT",
-                              "card": f"{what(g['transactions'], g['totalAmount'])} 답변: '{shown(value)}'"})
+                              "label": label, "card": f"{label} 답변: '{shown(value)}'"},
+                             qids=set(g["questionIds"]), touched_merchant=touched)
+
+    def propose_answers(self, answers: list[dict]) -> dict:
+        if not isinstance(answers, list) or not answers or not all(isinstance(a, dict) for a in answers):
+            raise Reject("EMPTY", "answers 는 가맹점마다 merchant, fact_type, value, quote 를 담은 목록입니다.")
+        summary = self._summary()
+        items, keys, presumed_left = [], set(), 0
+        for a in answers:
+            merchant, fact_type, value, quote = a.get("merchant"), a.get("fact_type"), a.get("value"), a.get("quote")
+            self._check_quote(quote)
+            same = [r for r in summary if r["factType"] == fact_type and r["merchant"] == merchant]
+            targets = [r for r in same if not r["awaiting"]]
+            if not targets:
+                raise Reject("NOTHING_TO_ANSWER", f"'{merchant}' 의 '{fact_type}' 남은 질문 중 담을 것이 없습니다. "
+                                                  "by_merchant 의 merchant, fact_type 을 그대로 쓰세요. 소명 대기만 남았으면 건마다 묻습니다.")
+            if not names({"merchantNorm": merchant}, quote):
+                raise Reject("AMBIGUOUS_TARGET", f"'{merchant}' 의 quote 에 그 가맹점 이름이 있어야 합니다. "
+                                                 "'나머지는 전부' 같은 말은 propose_bulk_answer 로만 처리합니다.")
+            if any(value not in r["options"] for r in targets):
+                raise Reject("INVALID_OPTION", f"'{merchant}' 의 질문이 받지 않는 값입니다.", allowed=targets[0]["options"])
+            key = (fact_type, merchant)
+            if key in keys:
+                raise Reject("DUPLICATE", f"'{merchant}' 를 두 번 담았습니다.")
+            keys.add(key)
+            presumed_left += sum(r["groupCount"] for r in same if r["awaiting"])
+            count, amount = sum(r["questionCount"] for r in targets), sum(r["totalAmount"] for r in targets)
+            # 질문 id 대신 조건을 담는다. 적용할 때 서버가 그 가맹점의 남은 그룹을 한 번에 답한다(api.md 3.11 merchants)
+            items.append({"label": f"{merchant[:20]} {count}건 {amount:,}원", "value": value, "source": "ASSISTANT",
+                          "factType": fact_type, "merchant": merchant})
+        out = self._propose(answers_card(items, self.batch), merchants=keys)
+        if presumed_left:
+            out["presumed_left"] = presumed_left  # 소명 대기라 담지 않은 그룹 수. 건마다 날짜나 금액을 들어 묻는다
+        return out
 
     def propose_bulk_answer(self, fact_type: str, value: str, quote: str) -> dict:
         self._check_quote(quote)
-        if not self.batch:
-            raise Reject("NO_BATCH", "지금 업로드가 정해지지 않아 일괄 답을 만들 수 없습니다.")
-        groups, _ = self._pages("/questions", batchId=self.batch, status="PENDING", grouped="true")
+        summary = self._summary()
+        groups = sum(r["groupCount"] for r in summary)
         # 질문 화면의 일괄 답변 규칙을 그대로 따른다. 첫 화면부터 전부 닫아 버리지 않게 한다.
-        if len(groups) > BULK_THRESHOLD:
-            raise Reject("BULK_NOT_YET", f"남은 질문 그룹이 {len(groups)}개입니다. {BULK_THRESHOLD}개 이하일 때만 한 번에 답합니다. "
+        if groups > BULK_THRESHOLD:
+            raise Reject("BULK_NOT_YET", f"남은 질문 그룹이 {groups}개입니다. {BULK_THRESHOLD}개 이하일 때만 한 번에 답합니다. "
                                          "하나씩 답하도록 안내하세요.")
-        targets = [g for g in groups if g["factType"] == fact_type]
+        targets = [r for r in summary if r["factType"] == fact_type]
         if not targets:
-            raise Reject("NOTHING_TO_ANSWER", "이 종류의 남은 질문이 없습니다.", fact_types=sorted({g["factType"] for g in groups}))
-        if any(not g["bulkAnswerable"] for g in targets):
+            raise Reject("NOTHING_TO_ANSWER", "이 종류의 남은 질문이 없습니다.", fact_types=sorted({r["factType"] for r in summary}))
+        if any(r["awaiting"] for r in targets):
             raise Reject("PRESUMED_MIXED", "소명 대기 질문이 섞인 종류라 한 번에 답할 수 없습니다. 건마다 답하도록 안내하세요.")
-        if len(targets) == 1:
+        if sum(r["groupCount"] for r in targets) == 1:
             raise Reject("USE_ANSWER", "이 종류의 남은 질문은 하나입니다. list_questions 로 찾아 propose_answer 를 쓰세요.")
-        common = [o for o in targets[0]["options"] if all(o in g["options"] for g in targets)]
+        common = [o for o in targets[0]["options"] if all(o in r["options"] for r in targets)]
         if value not in common:
             raise Reject("INVALID_OPTION", "이 종류의 질문 모두가 받는 선택지가 아닙니다.", allowed=common)
-        count, amount = sum(g["count"] for g in targets), sum(g["totalAmount"] for g in targets)
+        count, amount = sum(r["questionCount"] for r in targets), sum(r["totalAmount"] for r in targets)
         return self._propose({"kind": "bulk_answer", "batchId": self.batch, "factType": fact_type, "value": value,
                               "card": f"남은 '{fact_type}' 질문 {count}건 {amount:,}원 답변: '{shown(value)}'"})
 

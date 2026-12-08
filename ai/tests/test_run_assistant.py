@@ -2,8 +2,8 @@
 
 from assistant.agent import FALLBACK
 from assistant.tools import TOOL_DEFS
-from eval.assistant_fake import QUESTIONS
-from eval.run_assistant import grade, key, load_cases
+from eval.assistant_fake import QUESTIONS, FakeBackend
+from eval.run_assistant import grade, key, keys, load_cases
 
 SKT = {"kind": "answer", "questionIds": ["q-skt"], "value": "공용", "source": "ASSISTANT", "card": "…"}
 
@@ -35,6 +35,26 @@ def test_no_tools_면_도구를_부를_때만_실패한다():
     case = {"expect": {"no_tools": True}}
     assert grade(case, out()) == []
     assert grade(case, out(calls=["get_help"])) == ["도구를 부름 ['get_help']"]
+
+
+def test_여러_질문_답_카드는_그룹마다_채점한다():
+    card = {"kind": "answers", "card": "…", "items": [{"label": "스타벅스", "value": "업무미팅", "groups": [["q-a"], ["q-b", "q-c"]]},
+                                                      {"label": "쿠팡", "value": "개인", "groups": [["q-d"]]}]}
+    assert keys(card) == ["answer q-a 업무미팅", "answer q-b 업무미팅", "answer q-d 개인"]
+    assert grade({"expect": {"proposals": ["answer q-d 개인", "answer q-a 업무미팅", "answer q-b 업무미팅"]}},
+                 out(proposals=[card])) == []
+
+
+def test_가맹점_조건_답_카드는_소명_대기를_뺀_질문으로_풀어_채점한다():
+    card = {"kind": "answers", "card": "…", "items": [
+        {"label": "스타벅스 1건 9,800원", "value": "업무미팅", "factType": "용도", "merchant": "스타벅스"},
+        {"label": "쿠팡 1건 45,000원", "value": "개인", "factType": "업무용여부", "merchant": "쿠팡"},
+    ]}
+    fake = FakeBackend()
+    assert keys(card, fake) == ["answer q-sb-jeonpo 업무미팅", "answer q-coupang 개인"]
+    assert grade({"expect": {"proposals": ["answer q-sb-jeonpo 업무미팅", "answer q-coupang 개인"],
+                             "not_proposed": ["answer q-sb-0912", "answer q-sb-0919"]}},
+                 out(proposals=[card]), fake) == []
 
 
 def test_기억_작업은_종류와_대상으로_채점한다():

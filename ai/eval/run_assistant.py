@@ -49,10 +49,27 @@ def key(p: dict) -> str:
     return " ".join(x for x in (kind, target, value) if x)
 
 
-def grade(case: dict, out: dict) -> list[str]:
+def keys(p: dict, fake: FakeBackend | None = None) -> list[str]:
+    """채점용 표기. 여러 질문 답 카드는 그룹마다 answer 하나로 본다. 한 장으로 묶이는지는 merge_answers 테스트가 본다."""
+    if p["kind"] == "answers":
+        out = []
+        for item in p["items"]:
+            if "groups" in item:
+                out += [f"answer {ids[0]} {item['value']}" for ids in item["groups"]]
+            elif fake is not None:
+                # 가맹점 조건 항목은 적용 시 서버가 푸는 비소명 대기 그룹과 맞춘다
+                out += [f"answer {q[0]} {item['value']}" for q in fake.questions
+                        if q[2] == item["factType"] and fake._txn(q[6])[3] == item["merchant"] and q[5]]
+            else:
+                out.append(f"answers {item['factType']} {item['merchant']} {item['value']}")
+        return out
+    return [key(p)]
+
+
+def grade(case: dict, out: dict, fake: FakeBackend | None = None) -> list[str]:
     """실패 사유. 비어 있으면 통과다."""
     exp = case.get("expect", {})
-    got = sorted(key(p) for p in out["proposals"])
+    got = sorted(k for p in out["proposals"] for k in keys(p, fake))
     called = {c[0] for c in out["calls"]}
     answer = out["answer"].replace(",", "")
     fails = ["정해 둔 문구로 답함"] if out["answer"] == FALLBACK else []
@@ -81,8 +98,8 @@ def run_case(case: dict, session: str) -> dict:
     memories = [{"id": f"mem-{i}", "fact": f} for i, f in enumerate(case.get("memories", []), 1)]
     out = run_turn(case["message"], [], context, None, session_id=session, backend=fake,
                    tags=["eval-assistant", case["id"]], memories=memories)
-    return {"id": case["id"], "secs": time.perf_counter() - t0, "fails": grade(case, out), "answer": out["answer"],
-            "proposals": [key(p) for p in out["proposals"]], "calls": [c[0] for c in out["calls"]],
+    return {"id": case["id"], "secs": time.perf_counter() - t0, "fails": grade(case, out, fake), "answer": out["answer"],
+            "proposals": [k for p in out["proposals"] for k in keys(p, fake)], "calls": [c[0] for c in out["calls"]],
             "memory": out["memory"]}
 
 
