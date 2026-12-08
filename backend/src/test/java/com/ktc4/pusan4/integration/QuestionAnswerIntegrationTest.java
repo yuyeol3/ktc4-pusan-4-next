@@ -699,6 +699,129 @@ class QuestionAnswerIntegrationTest {
     }
 
     @Test
+    void bulk_answer_for_merchants_answers_only_their_groups_as_the_assistant() throws Exception {
+        // given: 카페 셋(스타벅스 둘, 이디야 하나)과 주말 스타벅스(소명 대기)
+        UUID firstStarbucks = insertTransaction("카페", "스타벅스");
+        UUID secondStarbucks = insertTransaction("카페", "스타벅스");
+        UUID ediya = insertTransaction("카페", "이디야");
+        UUID weekend = insertTransaction("카페", "스타벅스", 6_500L, "2025-10-11");
+        List.of(firstStarbucks, secondStarbucks, ediya, weekend).forEach(this::judge);
+
+        // when: 사용자가 스타벅스를 집어 말한 답을 비서 카드로 적용한다
+        mockMvc.perform(post("/api/v1/questions/bulk-answer").contentType(MediaType.APPLICATION_JSON).content("""
+                {"batchId": "%s", "factType": "용도", "answer": {"value": "업무미팅"},
+                 "merchants": ["스타벅스"], "source": "ASSISTANT"}
+                """.formatted(batchId)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.answeredCount").value(2))
+            .andExpect(jsonPath("$.excludedCount").value(1));
+
+        // then: 스타벅스만 답하고 출처는 비서다. 이디야와 소명 대기 건은 그대로 남는다
+        assertThat(pendingQuestion(ediya, "용도")).isNotNull();
+        assertThat(pendingQuestion(weekend, "용도")).isNotNull();
+        assertThat(jdbcTemplate.queryForList(
+            "select distinct source from user_fact where batch_id = ?", String.class, batchId))
+            .containsExactly("ASSISTANT");
+    }
+
+    @Test
+    void merchants_and_the_assistant_source_go_together_in_a_bulk_answer() throws Exception {
+        UUID cafe = insertTransaction("카페", "스타벅스");
+        judge(cafe);
+
+        for (String extra : List.of(", \"merchants\": [\"스타벅스\"]", ", \"source\": \"ASSISTANT\"",
+            ", \"merchants\": [\"스타벅스\"], \"source\": \"USER\"", ", \"source\": \"BULK\"",
+            ", \"merchants\": [], \"source\": \"ASSISTANT\"")) {
+            mockMvc.perform(post("/api/v1/questions/bulk-answer").contentType(MediaType.APPLICATION_JSON).content("""
+                    {"batchId": "%s", "factType": "용도", "answer": {"value": "개인"}%s}
+                    """.formatted(batchId, extra)))
+                .andExpect(status().isBadRequest());
+        }
+        assertThat(pendingQuestion(cafe, "용도")).isNotNull();
+    }
+
+    @Test
+    void batch_answer_records_every_group_and_rejudges_each_transaction_once() throws Exception {
+        // given: 다른 질문 그룹 셋
+        UUID cafe = insertTransaction("카페", "스타벅스");
+        UUID otherCafe = insertTransaction("카페", "이디야");
+        UUID telecom = insertTransaction("통신", "KT");
+        List.of(cafe, otherCafe, telecom).forEach(this::judge);
+
+        // when
+        batchAnswer("""
+            {"questionIds": ["%s"], "answer": {"value": "업무미팅"}, "source": "ASSISTANT"},
+            {"questionIds": ["%s"], "answer": {"value": "개인"}, "source": "PREVIOUS_ANSWER"},
+            {"questionIds": ["%s"], "answer": {"value": "전용"}}
+            """.formatted(pendingQuestion(cafe, "용도"), pendingQuestion(otherCafe, "용도"),
+            pendingQuestion(telecom, "전용여부")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.answeredCount").value(3))
+            .andExpect(jsonPath("$.factIds.length()").value(3))
+            .andExpect(jsonPath("$.rejudgedTransactionCount").value(3));
+
+        // then: 항목마다 출처를 남기고, 거래마다 판정이 하나씩 늘었다
+        assertThat(jdbcTemplate.queryForList(
+            "select source from user_fact where batch_id = ? order by source", String.class, batchId))
+            .containsExactly("ASSISTANT", "PREVIOUS_ANSWER", "USER");
+        assertThat(List.of(cafe, otherCafe, telecom)).allSatisfy(id -> assertThat(revisionCount(id)).isEqualTo(2));
+    }
+
+    @Test
+    void invalid_batch_answers_change_nothing() throws Exception {
+        UUID cafe = insertTransaction("카페", "스타벅스");
+        UUID telecom = insertTransaction("통신", "KT");
+        List.of(cafe, telecom).forEach(this::judge);
+        UUID cafeQuestion = pendingQuestion(cafe, "용도");
+        UUID telecomQuestion = pendingQuestion(telecom, "전용여부");
+        String good = "{\"questionIds\": [\"%s\"], \"answer\": {\"value\": \"업무미팅\"}}".formatted(cafeQuestion);
+
+        // 한 항목이라도 틀리면 앞 항목도 저장하지 않는다
+        batchAnswer(good + ", {\"questionIds\": [\"%s\"], \"answer\": {\"value\": \"업무미팅\"}}".formatted(telecomQuestion))
+            .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("INVALID_ANSWER_VALUE"));
+        batchAnswer(good + ", " + good)
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("QUESTION_GROUP_MISMATCH"));
+        batchAnswer(good + ", {\"questionIds\": [\"%s\"], \"answer\": {\"value\": \"전용\"}}".formatted(otherBatchQuestion()))
+            .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("QUESTIONS_FROM_DIFFERENT_BATCHES"));
+        batchAnswer(good + ", {\"questionIds\": [\"%s\"], \"answer\": {\"value\": \"전용\"}}".formatted(UUID.randomUUID()))
+            .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("QUESTION_NOT_FOUND"));
+        batchAnswer(good.replace("}}", "}, \"source\": \"BULK\"}"))
+            .andExpect(status().isBadRequest());
+        batchAnswer("").andExpect(status().isBadRequest());
+
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from user_fact where batch_id = ?", Integer.class, batchId)).isZero();
+        assertThat(pendingQuestion(cafe, "용도")).isEqualTo(cafeQuestion);
+    }
+
+    @Test
+    void summary_counts_pending_questions_by_code_and_merchant() throws Exception {
+        // given: 평일 스타벅스 둘, 주말 스타벅스(소명 대기), 이디야 하나, KT 하나. 이디야는 답해서 빠진다
+        UUID firstStarbucks = insertTransaction("카페", "스타벅스", 5_000L);
+        UUID secondStarbucks = insertTransaction("카페", "스타벅스", 7_000L);
+        UUID weekend = insertTransaction("카페", "스타벅스", 6_500L, "2025-10-11");
+        UUID ediya = insertTransaction("카페", "이디야");
+        UUID telecom = insertTransaction("통신", "KT", 50_000L);
+        List.of(firstStarbucks, secondStarbucks, weekend, ediya, telecom).forEach(this::judge);
+        answer(List.of(pendingQuestion(ediya, "용도")), "개인").andExpect(status().isOk());
+
+        // when / then: 질문 코드나 소명 대기 여부가 다르면 다른 줄이다. 건수가 많은 순
+        mockMvc.perform(get("/api/v1/questions/summary").param("batchId", batchId.toString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.items.length()").value(3))
+            .andExpect(jsonPath("$.items[0].merchant").value("스타벅스"))
+            .andExpect(jsonPath("$.items[0].factType").value("용도"))
+            .andExpect(jsonPath("$.items[0].questionCount").value(2))
+            .andExpect(jsonPath("$.items[0].totalAmount").value(12_000))
+            .andExpect(jsonPath("$.items[0].awaiting").value(false))
+            .andExpect(jsonPath("$.items[?(@.merchant == 'KT')].questionCount").value(1))
+            .andExpect(jsonPath("$.items[?(@.merchant == '스타벅스' && @.awaiting == true)].questionCount").value(1));
+        // 남의 업로드는 빈 목록이다
+        mockMvc.perform(get("/api/v1/questions/summary").param("batchId", UUID.randomUUID().toString()))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test
     void invalid_bulk_answers_change_nothing() throws Exception {
         // given: 카페(용도: 업무미팅·개인·혼자작업)
         UUID cafe = insertTransaction("카페", "스타벅스");
@@ -848,6 +971,12 @@ class QuestionAnswerIntegrationTest {
             .content("""
                 {"batchId": "%s", "factType": "%s", "answer": {"value": "%s"}}
                 """.formatted(targetBatchId, factType, value)));
+    }
+
+    private ResultActions batchAnswer(String items) throws Exception {
+        return mockMvc.perform(post("/api/v1/question-responses/batch")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\": [" + items + "]}"));
     }
 
     private void judge(UUID transactionId) {

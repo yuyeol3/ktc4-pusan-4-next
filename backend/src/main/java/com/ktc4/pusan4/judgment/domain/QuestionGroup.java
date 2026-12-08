@@ -72,6 +72,11 @@ public record QuestionGroup(List<Question> questions) {
         return questions.getFirst().status();
     }
 
+    /** 그룹의 가맹점(merchantNorm). 가맹점 단위 그룹은 모두 같고, 거래 단위 그룹은 거래가 하나다. */
+    public String merchant() {
+        return questions.getFirst().transaction().merchantNorm();
+    }
+
     public List<UUID> questionIds() {
         return questions.stream().map(Question::id).toList();
     }

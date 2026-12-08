@@ -2,7 +2,10 @@ package com.ktc4.pusan4.judgment.api;
 
 import com.ktc4.pusan4.judgment.domain.AnswerSource;
 import com.ktc4.pusan4.judgment.domain.PendingTotal;
+import com.ktc4.pusan4.judgment.domain.QuestionGroup;
+import com.ktc4.pusan4.judgment.domain.QuestionSummary;
 import com.ktc4.pusan4.judgment.domain.QuestionStatus;
+import com.ktc4.pusan4.judgment.persistence.BatchAnswer;
 import com.ktc4.pusan4.judgment.persistence.QuestionAnswerService;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueryService;
 import com.ktc4.pusan4.judgment.persistence.QuestionSuggestionService;
@@ -26,6 +29,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Tag(name = "questions", description = "룰엔진 확인 질문 (api.md 3.9~3.12). 사용자가 질문을 직접 취소하는 API 는 없다. "
@@ -144,7 +151,48 @@ public class QuestionController {
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @PostMapping("/questions/bulk-answer")
     public BulkAnswerResponse bulkAnswer(CurrentUser currentUser, @Valid @RequestBody BulkAnswerRequest request) {
-        return BulkAnswerResponse.from(answerService.bulkAnswer(
-            currentUser.id(), request.batchId(), request.factType(), request.answer().value()));
+        // 가맹점을 집은 답은 사용자가 그 가맹점을 말한 비서 카드에서만 온다. 출처와 범위는 함께 다닌다
+        if ((request.merchants() != null) != (request.source() == AnswerSource.ASSISTANT)
+            || (request.source() != null && request.source() != AnswerSource.ASSISTANT)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.");
+        }
+        return BulkAnswerResponse.from(answerService.bulkAnswer(currentUser.id(), request.batchId(), request.factType(),
+            request.answer().value(), request.merchants() == null ? null : Set.copyOf(request.merchants())));
+    }
+
+    @Operation(summary = "여러 질문 그룹 묶음 응답",
+        description = "항목마다 POST /question-responses 와 같은 규칙으로 답하되, 한 트랜잭션에서 모두 기록하고 영향받는 거래를 "
+            + "한 번씩만 재판정한다. 하나라도 맞지 않으면 아무것도 바꾸지 않는다. 모두 한 Batch 여야 하고 같은 그룹을 두 번 담지 않는다. "
+            + "api.md 3.10 묶음 응답")
+    @ApiResponse(responseCode = "404", description = "QUESTION_NOT_FOUND, MEMORY_NOT_FOUND",
+        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "409", description = "QUESTION_NOT_ANSWERABLE, QUESTION_GROUP_MISMATCH",
+        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "422", description = "INVALID_ANSWER_VALUE, QUESTIONS_FROM_DIFFERENT_BATCHES",
+        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @PostMapping("/question-responses/batch")
+    public BatchAnswerResponse answerAll(CurrentUser currentUser, @Valid @RequestBody BatchAnswerRequest request) {
+        Map<UUID, String> quotes = new HashMap<>();
+        List<BatchAnswer> answers = request.items().stream().map(item -> {
+            AnswerSource source = item.source() == null ? AnswerSource.USER : item.source();
+            if ((source == AnswerSource.MEMORY) != (item.memoryId() != null)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.");
+            }
+            String evidence = source == AnswerSource.MEMORY
+                ? quotes.computeIfAbsent(item.memoryId(), id -> memoryService.quoteOf(currentUser.id(), id)) : null;
+            return new BatchAnswer(item.questionIds(), item.answer().value(), source, evidence);
+        }).toList();
+        return BatchAnswerResponse.from(answerService.answerAll(currentUser.id(), answers));
+    }
+
+    @Operation(summary = "남은 질문 집계",
+        description = "이 Batch 의 PENDING 질문을 질문 코드, 가맹점(merchantNorm), 소명 대기 여부별로 센다. 건수가 많은 순. "
+            + "비서가 페이지를 넘기지 않고 묶어서 묻는 데 쓴다. 남의 Batch 면 빈 목록이다. api.md 3.9 질문 집계")
+    @GetMapping("/questions/summary")
+    public QuestionSummaryResponse.Page summary(CurrentUser currentUser, @RequestParam UUID batchId) {
+        return new QuestionSummaryResponse.Page(QuestionSummary.of(
+                QuestionGroup.group(queryService.findPending(currentUser.id(), batchId))).stream()
+            .map(QuestionSummaryResponse::from)
+            .toList());
     }
 }
