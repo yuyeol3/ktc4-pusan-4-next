@@ -64,6 +64,11 @@ def grade(case: dict, out: dict) -> list[str]:
         fails.append(f"도구를 부름 {sorted(called)}")
     fails += [f"답에 '{c}' 없음" for c in exp.get("contains", []) if str(c).replace(",", "") not in answer]
     fails += [f"답에 /{r}/ 있음" for r in exp.get("not_matches", []) if re.search(r, out["answer"])]
+    ops = sorted(" ".join(x for x in (m["op"], m["id"]) if x) for m in out["memory"])
+    if "memory" in exp and ops != sorted(exp["memory"]):
+        fails.append(f"기억 작업 {ops} (기대 {sorted(exp['memory'])})")
+    facts = " ".join(m["fact"] or "" for m in out["memory"])
+    fails += [f"기억에 '{c}' 없음" for c in exp.get("fact_contains", []) if c not in facts]
     return fails
 
 
@@ -73,10 +78,12 @@ def run_case(case: dict, session: str) -> dict:
         fake.questions = [q for q in fake.questions if q[0] in case["keep_questions"]]
     context = {"screen": case.get("screen", "/questions"), "batchId": BATCH, "transactionId": None, "year": YEAR}
     t0 = time.perf_counter()
+    memories = [{"id": f"mem-{i}", "fact": f} for i, f in enumerate(case.get("memories", []), 1)]
     out = run_turn(case["message"], [], context, None, session_id=session, backend=fake,
-                   tags=["eval-assistant", case["id"]])
+                   tags=["eval-assistant", case["id"]], memories=memories)
     return {"id": case["id"], "secs": time.perf_counter() - t0, "fails": grade(case, out), "answer": out["answer"],
-            "proposals": [key(p) for p in out["proposals"]], "calls": [c[0] for c in out["calls"]]}
+            "proposals": [key(p) for p in out["proposals"]], "calls": [c[0] for c in out["calls"]],
+            "memory": out["memory"]}
 
 
 def main() -> int:

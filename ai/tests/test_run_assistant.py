@@ -8,8 +8,8 @@ from eval.run_assistant import grade, key, load_cases
 SKT = {"kind": "answer", "questionIds": ["q-skt"], "value": "공용", "source": "ASSISTANT", "card": "…"}
 
 
-def out(answer="합계는 40,800원입니다.", proposals=(), calls=()):
-    return {"answer": answer, "proposals": list(proposals), "calls": [(c, "{}", {}) for c in calls]}
+def out(answer="합계는 40,800원입니다.", proposals=(), calls=(), memory=()):
+    return {"answer": answer, "proposals": list(proposals), "calls": [(c, "{}", {}) for c in calls], "memory": list(memory)}
 
 
 def test_제안을_채점용_표기로_바꾼다():
@@ -37,11 +37,23 @@ def test_no_tools_면_도구를_부를_때만_실패한다():
     assert grade(case, out(calls=["get_help"])) == ["도구를 부름 ['get_help']"]
 
 
+def test_기억_작업은_종류와_대상으로_채점한다():
+    added = {"op": "ADD", "id": None, "fact": "스타벅스 센텀점은 거래처 미팅용", "quote": "…"}
+    deleted = {"op": "DELETE", "id": "mem-1", "fact": None, "quote": "…"}
+    case = {"expect": {"memory": ["DELETE mem-1", "ADD"], "fact_contains": ["센텀"]}}
+
+    assert grade(case, out(memory=[added, deleted])) == []
+    assert grade(case, out(memory=[deleted])) == ["기억 작업 ['DELETE mem-1'] (기대 ['ADD', 'DELETE mem-1'])",
+                                                  "기억에 '센텀' 없음"]
+    assert grade({"expect": {}}, out(memory=[added])) == []  # 기대가 없으면 기억 작업은 보지 않는다
+
+
 def test_평가_셋이_가짜_백엔드와_도구에_맞는다():
     cases = load_cases()
     qids = {q[0] for q in QUESTIONS}
     assert len({c["id"] for c in cases}) == len(cases)
     for c in cases:
-        assert set(c["expect"]) <= {"proposals", "not_proposed", "called", "no_tools", "contains", "not_matches"}
+        assert set(c["expect"]) <= {"proposals", "not_proposed", "called", "no_tools", "contains", "not_matches",
+                                    "memory", "fact_contains"}
         assert set(c["expect"].get("called", [])) <= set(TOOL_DEFS)
         assert set(c.get("keep_questions", [])) <= qids

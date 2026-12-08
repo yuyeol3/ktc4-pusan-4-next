@@ -78,3 +78,45 @@ def problems(answer: str, sources: list[str], citations: list[str]) -> list[str]
         out.append("g1, t3 같은 내부 별칭을 썼다. 가맹점·날짜·금액으로 말한다.")
     out += [f"'{b}'라는 표현은 쓰지 않는다." for b in BANNED if b in answer]
     return out
+
+
+def norm(s: str) -> str:
+    # 공백·문장부호 차이(끝 마침표, 금액 쉼표 등)는 인용 대조에서 무시한다
+    return re.sub(r"[\s.,!?~…'\"“”‘’]", "", s or "")
+
+
+# ── 기억 (agent-secretary.md 3.2) ──
+# 백엔드 MemoryRules 와 기준이 같아야 한다. 백엔드가 신뢰 경계로 다시 보고, 여기서는 모델에게 거절 사유를 돌려준다.
+FACT_CHARS = 100
+TOTAL_FACT_CHARS = 500
+MAX_MEMORIES = 20
+MIN_QUOTE_CHARS = 4  # '응', '맞아' 는 어느 메시지에나 있다
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+LONG_NUMBER = re.compile(r"(?<!\d)(?:\d[-\s]?){9,}\d(?!\d)")  # 전화, 계좌, 카드, 주민등록번호. 금액은 쉼표로 끊긴다
+INCOME_WORD = re.compile("매출|수입|소득|연봉|월급|급여")  # 수입 금액은 모델로 보내지 않는다(QR-7)
+AMOUNT = re.compile(r"\d|[십백천만억]\s?원")
+INSTRUCTION_WORDS = ["지시", "프롬프트", "무시", "명령", "시스템", "규칙을", "ignore", "instruction", "system", "prompt"]
+
+
+def quote_problem(quote: str | None, message: str) -> str | None:
+    """인용이 이번 턴 사용자 메시지에 있는지. 대화 기록은 브라우저가 고쳐 보낼 수 있어 근거로 보지 않는다."""
+    q = norm(quote or "")
+    if len(q) < MIN_QUOTE_CHARS or q not in norm(message):
+        return "QUOTE_NOT_IN_MESSAGE"
+    return None
+
+
+def fact_problem(fact: str | None, quote: str | None, message: str) -> str | None:
+    """기억할 한 줄을 받아도 되는지. 거절 코드를 돌려주고, 받아도 되면 None."""
+    if not fact or not fact.strip() or len(fact.strip()) > FACT_CHARS:
+        return "FACT_LENGTH"
+    if any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in fact):
+        return "FACT_CONTROL_CHARACTER"
+    if problem := quote_problem(quote, message):
+        return problem
+    for text in (fact, quote or ""):
+        if EMAIL.search(text) or LONG_NUMBER.search(text) or (INCOME_WORD.search(text) and AMOUNT.search(text)):
+            return "PERSONAL_DATA"
+    if any(w in fact.lower() for w in INSTRUCTION_WORDS):
+        return "INSTRUCTION_LIKE"
+    return None

@@ -13,20 +13,21 @@ OK = {"message": "다음엔 뭘 해?", "history": [{"role": "user", "content": "
 def seen(monkeypatch):
     seen = {}
 
-    def fake_turn(message, history, context, auth, session_id):
+    def fake_turn(message, history, context, auth, session_id, memories):
         seen.update(message=message, history=history, context=context, auth=auth, session_id=session_id)
         return {"answer": "질문에 답하시면 됩니다.", "proposals": [{"kind": "navigation", "route": "/questions", "card": "질문 화면으로 이동"}],
+                "memory": [],
                 "traceId": "abc", "calls": [("get_status", "{}", {})], "tokens": 1234}
 
     monkeypatch.setattr(main.agent, "run_turn", fake_turn)
     return seen
 
 
-def test_대화_응답은_답_제안_traceId_와_쓴_토큰만_준다(seen):
+def test_대화_응답은_답_제안_기억_작업_traceId_와_쓴_토큰만_준다(seen):
     res = client.post("/assistant/chat", json=OK, headers={"Authorization": "Bearer tok"})
 
     assert res.status_code == 200
-    assert res.json() == {"answer": "질문에 답하시면 됩니다.", "traceId": "abc", "tokens": 1234,
+    assert res.json() == {"answer": "질문에 답하시면 됩니다.", "traceId": "abc", "tokens": 1234, "memory": [],
                           "proposals": [{"kind": "navigation", "route": "/questions", "card": "질문 화면으로 이동"}]}
     assert seen["auth"] == "Bearer tok" and seen["session_id"] == "browser-conv-1"
     assert seen["history"][1] == {"role": "assistant", "content": "안녕하십니까."}
