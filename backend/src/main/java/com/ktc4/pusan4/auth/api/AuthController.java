@@ -49,8 +49,6 @@ public class AuthController {
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "429", description = "VERIFICATION_RESEND_TOO_SOON — 60초 안에 다시 요청 / VERIFICATION_DAILY_LIMIT",
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "502", description = "EMAIL_SEND_FAILED — 60초 뒤 다시 요청. 하루 횟수에는 세지 않음",
-        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "503", description = "EMAIL_VERIFICATION_UNAVAILABLE — 서버에 메일 계정이 없음",
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @PostMapping("/email-verification")
@@ -75,8 +73,6 @@ public class AuthController {
         description = "가입한 이메일이면 6자리 코드(5분)를 메일로 보낸다. 가입하지 않은 이메일도 202 라 가입 여부가 드러나지 않는다. "
             + "대기·하루 한도는 가입 인증과 같고 따로 센다")
     @ApiResponse(responseCode = "429", description = "VERIFICATION_RESEND_TOO_SOON, VERIFICATION_DAILY_LIMIT",
-        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "502", description = "EMAIL_SEND_FAILED",
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "503", description = "EMAIL_VERIFICATION_UNAVAILABLE",
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))

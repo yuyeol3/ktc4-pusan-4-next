@@ -266,13 +266,13 @@ refresh_token={token}; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Secure; Sam
 
 6자리 인증 코드를 메일로 보낸다. 응답 `204`. 코드는 5분 동안 쓸 수 있고, 다시 받으면 이전 코드는 쓸 수 없다.
 다시 받기는 60초에 한 번, 이메일 하나에 하루 5번까지다.
+메일은 응답 뒤에 보내므로 발송 실패는 응답에 나오지 않는다. 실패한 발송은 하루 횟수에 세지 않고, 사용자는 메일이 오지 않으면 60초 뒤 다시 받는다.
 
 ```
 400 VALIDATION_ERROR                 이메일 형식이 아님
 409 EMAIL_ALREADY_EXISTS             이미 가입한 이메일
 429 VERIFICATION_RESEND_TOO_SOON     60초 안에 다시 요청함 (message 에 남은 초)
 429 VERIFICATION_DAILY_LIMIT         오늘 이 이메일로 5번 보냄
-502 EMAIL_SEND_FAILED                메일을 보내지 못함 → 60초 뒤 다시 요청. 하루 횟수에는 세지 않는다
 503 EMAIL_VERIFICATION_UNAVAILABLE   서버에 메일 계정이 설정되지 않음
 ```
 
@@ -342,11 +342,10 @@ refresh_token={token}; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Secure; Sam
 400 VALIDATION_ERROR                 이메일 형식이 아님
 429 VERIFICATION_RESEND_TOO_SOON     60초 안에 다시 요청함 (가입한 이메일만)
 429 VERIFICATION_DAILY_LIMIT         오늘 이 이메일로 5번 보냄 (가입한 이메일만)
-502 EMAIL_SEND_FAILED                메일을 보내지 못함 (가입한 이메일만)
 503 EMAIL_VERIFICATION_UNAVAILABLE   서버에 메일 계정이 설정되지 않음
 ```
 
-`429`와 `502`는 가입한 이메일에서만 나오므로, 같은 이메일로 60초 안에 두 번 요청하면 가입 여부를 알 수 있다. 그 정도는 가입 인증(`409 EMAIL_ALREADY_EXISTS`)에서도 이미 알 수 있어 막지 않는다.
+`429`는 가입한 이메일에서만 나오므로, 같은 이메일로 60초 안에 두 번 요청하면 가입 여부를 알 수 있다. 그 정도는 가입 인증(`409 EMAIL_ALREADY_EXISTS`)에서도 이미 알 수 있어 막지 않는다.
 
 ### `POST /api/v1/auth/password-reset/confirm`
 

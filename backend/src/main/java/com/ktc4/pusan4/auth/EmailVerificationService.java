@@ -6,8 +6,10 @@ import com.ktc4.pusan4.user.domain.Emails;
 import com.ktc4.pusan4.user.persistence.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
@@ -16,6 +18,10 @@ import java.util.Base64;
 /**
  * 메일 인증 (api.md 1.1). 코드 요청 → 메일의 6자리 코드 확인 → 받은 인증 토큰으로 가입하거나 비밀번호를 바꾼다.
  * 가입 인증을 하지 않은 계정은 DB 에 생기지 않는다. 가입과 재설정은 코드와 토큰을 따로 둔다({@link VerificationPurpose}).
+ *
+ * <p>메일은 응답 뒤 메일 스레드(verificationMailExecutor)가 보낸다. SMTP 를 기다리지 않아 응답이 빠르고, 비밀번호 재설정에서
+ * 가입한 이메일만 느려 가입 여부가 응답 시간으로 드러나는 일도 없다. 대신 발송 실패는 응답으로 알리지 않는다. 실패하면 하루 횟수를
+ * 돌려주고, 사용자는 메일이 오지 않으면 재발송 대기 뒤 다시 받는다.
  */
 @Service
 public class EmailVerificationService {
@@ -25,12 +31,19 @@ public class EmailVerificationService {
     private final EmailVerificationStore store;
     private final VerificationMailSender mailSender;
     private final UserService users;
+    private final TaskExecutor mailExecutor;
     private final SecureRandom random = new SecureRandom();
 
-    EmailVerificationService(EmailVerificationStore store, VerificationMailSender mailSender, UserService users) {
+    EmailVerificationService(
+        EmailVerificationStore store,
+        VerificationMailSender mailSender,
+        UserService users,
+        @Qualifier("verificationMailExecutor") TaskExecutor mailExecutor
+    ) {
         this.store = store;
         this.mailSender = mailSender;
         this.users = users;
+        this.mailExecutor = mailExecutor;
     }
 
     /** 가입 인증 코드를 메일로 보낸다. 다시 보내면 이전 코드는 쓸 수 없다. */
@@ -45,7 +58,7 @@ public class EmailVerificationService {
 
     /**
      * 비밀번호 재설정 코드를 가입한 이메일에만 보낸다. 가입하지 않은 이메일도 오류 없이 끝나 가입 여부가 드러나지 않는다.
-     * 다만 가입한 이메일의 재발송 대기·하루 한도(429)와 발송 실패(502)는 그대로 알린다.
+     * 다만 가입한 이메일의 재발송 대기·하루 한도(429)는 그대로 알린다.
      */
     public void sendPasswordResetCode(String rawEmail) {
         String email = Emails.normalize(rawEmail);
@@ -105,12 +118,20 @@ public class EmailVerificationService {
 
     private void send(VerificationPurpose purpose, String email, String code) {
         try {
+            mailExecutor.execute(() -> deliver(purpose, email, code));
+        } catch (TaskRejectedException e) {
+            store.refund(purpose, email);
+            log.warn("인증 메일 대기열이 차서 보내지 않았다");
+        }
+    }
+
+    // 메일 스레드에서 돈다. 예외를 밖으로 던지면 아무도 받지 않으므로 여기서 하루 횟수를 돌려주고 남긴다.
+    private void deliver(VerificationPurpose purpose, String email, String code) {
+        try {
             mailSender.send(email, code, purpose);
-        } catch (MailException e) {
+        } catch (RuntimeException e) {
             store.refund(purpose, email);
             log.warn("인증 메일을 보내지 못했다: {}", e.getMessage());
-            throw new ApiException(HttpStatus.BAD_GATEWAY, "EMAIL_SEND_FAILED",
-                "인증 메일을 보내지 못했습니다. 1분 뒤 다시 시도해 주세요.");
         }
     }
 
