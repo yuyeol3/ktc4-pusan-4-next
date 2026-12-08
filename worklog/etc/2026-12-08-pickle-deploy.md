@@ -27,3 +27,11 @@
 - fork 에는 Actions 변수가 없어 web 이미지의 카카오 키(`vars.KAKAO_REST_API_KEY`)가 비어 있다. 카카오 로그인을 쓰려면 변수와 리다이렉트 주소를 등록해야 한다.
 - 팀 repo 에서 가져온 워크플로(aws-release, Discord 알림 등)가 fork 에서도 돈다. secret 이 없어 실패만 하고 밖으로 나가는 것은 없다.
 - 백업과 모니터링은 없다.
+
+## 13:20 개인 repo 에서 쓰지 않는 팀 운영 워크플로 제거
+
+- 브랜치: chore/drop-team-ci, 커밋 7219938c
+- 지운 워크플로: aws-release, release-source(AWS 배포), assign-mentor, convention-check, notify-discord, pr-discord-notify, pr-review-reminder(멘토 지정과 Discord 알림), backend-code-health(PR 댓글 리포트). 남긴 것: backend-ci, ai-ci, pickle-images.
+- 위 워크플로만 쓰던 `tools/pr_discord_bot.py` 와 테스트, 운영진이 관리하던 `.github/CODEOWNERS` 도 지웠다.
+- README 의 배포 절, `docs/deployment.md` 머리에 AWS 운영이 끝났고 지금은 pickle 이라는 안내를 붙였다. `backend/README.md` 의 코드 건강도 절은 로컬 생성만 남겼다.
+- 왜: 사용자 요청. fork 에는 secret 이 없어 이 워크플로들이 PR 마다 실패만 했고, private repo 라 Actions 시간도 한도가 있다. 코드 건강도 리포트는 백엔드 테스트를 한 번 더 돌려 시간을 두 배로 쓴다.

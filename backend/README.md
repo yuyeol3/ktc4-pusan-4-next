@@ -112,7 +112,7 @@ docker compose exec postgres psql -U ktc4 -d ktc4 -c "update app_user set role =
 
 ## 코드 건강도 리포트
 
-PR에서는 `.github/workflows/backend-code-health.yml`이 JaCoCo, PMD/CPD, Codelens 결과를 하나의 댓글로 갱신합니다. 모든 지표는 정보 제공용이며 품질 저하나 분석 도구 오류로 merge를 막지 않습니다. 변화량은 `develop` 또는 `main`의 최신 push에서 저장한 스냅샷과 비교하고, 첫 실행처럼 스냅샷이 없으면 기준값을 `N/A`로 표시합니다.
+PR 댓글로 리포트를 달던 `backend-code-health.yml`은 2026-12 에 지웠습니다(개인 repo 로 옮기며 Actions 시간을 아끼려고).
 
 JaCoCo, PMD, CPD 리포트는 로컬에서도 생성할 수 있습니다. 전체 테스트를 실행하므로 Docker가 필요합니다.
 

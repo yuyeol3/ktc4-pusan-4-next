@@ -61,7 +61,7 @@ def post_discord(webhook_url: str, payload: dict) -> None:
     request = urllib.request.Request(
         webhook_url,
         data=json.dumps(payload).encode("utf-8"),
-        # 기본 Python-urllib User-Agent 는 Discord 앞단에서 403 으로 막힌다(tools/pr_discord_bot.py 와 같은 이유).
+        # 기본 Python-urllib User-Agent 는 Discord 앞단에서 403 으로 막힌다.
         headers={
             "Content-Type": "application/json",
             "User-Agent": "ktc4-alarm-to-discord",

@@ -173,7 +173,9 @@
 
 <p align="center"><img src="./docs/img/readme/cicd.png" width="90%" alt="CI/CD 파이프라인" /></p>
 
-`develop` → `release` PR 이 머지되면 GitHub Actions(`aws-release.yml`)가 자동으로 배포합니다.
+> AWS 운영은 2026-12 에 끝나 `aws-release.yml` 을 지웠습니다. 아래는 그때의 구성이고, 지금은 pickle VM 에 임시로 올립니다([docs/deployment-pickle.md](docs/deployment-pickle.md)).
+
+`develop` → `release` PR 이 머지되면 GitHub Actions(`aws-release.yml`)가 자동으로 배포했습니다.
 
 1. 백엔드 · AI · 프런트 검증 후 이미지를 빌드해 ECR 에 올립니다
 2. SSM 으로 EC2 의 `deploy/deploy.sh` 에 커밋 SHA 를 넘깁니다
