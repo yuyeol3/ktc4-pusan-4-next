@@ -57,3 +57,14 @@
 
 - 브랜치: chore/untrack-bench-tests, 커밋 216403fa
 - 바로 앞 PR(#7)에서 `git add -A backend/src` 로 커밋하지 않던 측정용 테스트 두 개(`JudgmentRunBenchmarkIntegrationTest`, `EngineTimingTest`)가 함께 들어갔다. 다른 측정용 테스트처럼 로컬에만 두려고 추적에서 뺐다(파일은 로컬에 남김).
+
+## 16:00 비서 하루 토큰 한도, 대화 기록 길이 상한, pickle 분류 끄기
+
+- 브랜치: feature/assistant-token-budget, 커밋 7b45739b
+- AI 서버가 턴마다 쓴 토큰 합(`usage.total_tokens`)을 응답 `tokens` 로 준다. 백엔드 `AssistantTokenBudget` 이 Redis 에 사용자별, 전체 하루(한국 시각) 사용량을 센다. 턴을 시작하기 전에 다 썼으면 `429 ASSISTANT_RATE_LIMITED`(Retry-After 는 한국 자정까지, 화면은 이미 "내일" 안내를 한다). 한도는 설정(`app.assistant.daily-tokens-per-user` 10만, `daily-tokens-total` 70만).
+- AI 서버는 대화 기록을 최근 것부터 6,000자까지만 모델에 보낸다(`agent.HISTORY_CHARS`). 기록은 매 LLM 호출에 다시 실려, 요청 한도(20개 x 2,000자)를 다 보내면 한 턴이 수십만 토큰이 될 수 있었다.
+- 한도 근거: 평가 셋 6턴을 pickle luna 로 재 보니 턴당 약 2,300~8,200 토큰(평균 약 5,800). pickle 콘솔 문서 기준 유료 모델(luna)은 하루 토큰 한도 없이 총액 0, 하루 토큰 한도(100만)는 자체 서빙 모델에만 있다. 전체 70만/일이면 12/28 까지 다 써도 약  다(사용자가 알려 준 시험 호출 단가로 추정).
+- Redis 는 `volatile-lru` 라 메모리가 차면 카운터가 지워져 한도가 풀릴 수 있다. 지금 사용량 1.2MB/48MB 이고, 최종 상한은 게이트웨이 총액(0, credit_exhausted)이 지킨다. `noeviction` 은 찼을 때 로그인까지 깨져 그대로 뒀다. 정확한 상한이 필요해지면 카운터를 Postgres 로 옮긴다.
+- 같이 고친 버그: #3 의 한글 금액 정규식이 숫자끼리 이어 붙는 갈래를 허용해 긴 숫자(30자리)에서 끝나지 않았다(ReDoS). 숫자 뒤에는 단위가 오게 바꾸고 5,000자리 시간 테스트를 더했다. 대화 기록 테스트("0"x2000)가 멈춰서 찾았다.
+- pickle 분류를 다시 껐다(`CLASSIFY_ENABLED=false`). pickle 게이트웨이에 `/v1/decisions` 가 없다(404 unknown_endpoint). #6 은 이걸 확인하지 않고 켰다. 자체 서빙 모델(`pickle-general`)로 채팅 방식 분류를 만드는 것은 배포 확인 뒤에 한다(사용자 제안).
+- 확인: AI 테스트 257, ruff, 백엔드 check(단위 463, 통합 331). 새 한도 테스트는 한도 확인을 빼면 실패한다.

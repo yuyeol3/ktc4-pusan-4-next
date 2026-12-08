@@ -52,6 +52,7 @@ class ChatResponse(BaseModel):
     answer: str
     proposals: list[dict]
     traceId: str | None
+    tokens: int  # 이 턴에 쓴 토큰 합. 백엔드가 하루 사용량으로 세고 화면에는 넘기지 않는다
 
 
 @app.post("/assistant/chat", response_model=ChatResponse)
@@ -64,7 +65,7 @@ def assistant_chat(req: ChatRequest, authorization: str | None = Header(None)):
                              authorization, req.sessionId)
     finally:
         assistant_slots.release()
-    return {k: out[k] for k in ("answer", "proposals", "traceId")}
+    return {k: out[k] for k in ("answer", "proposals", "traceId", "tokens")}
 
 
 class MerchantItem(BaseModel):

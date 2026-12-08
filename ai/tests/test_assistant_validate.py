@@ -1,5 +1,7 @@
 """비서 최종 답 검증."""
 
+import time
+
 import pytest
 
 from assistant.validate import problems
@@ -55,3 +57,10 @@ def test_사용자가_한글로_쓴_금액은_숫자로_답해도_된다():
 
 def test_금액이_아닌_한글은_숫자로_보지_않는다():
     assert problems("만약 이 원칙이 맞다면 질문에 답해 주십시오.", SOURCES, CITATIONS) == []
+
+
+def test_긴_숫자가_있어도_금방_끝난다():
+    # 금액 정규식이 숫자 덩어리를 여러 갈래로 나눠 보면 길이에 지수적으로 느려진다(사용자가 긴 숫자를 붙여 넣는 경우)
+    start = time.monotonic()
+    problems("안내드리겠습니다.", ["0" * 5000, "1 2 3 4 5 6 7 8 9 " * 300], [])
+    assert time.monotonic() - start < 1

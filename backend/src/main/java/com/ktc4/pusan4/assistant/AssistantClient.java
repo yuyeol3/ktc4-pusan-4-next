@@ -12,6 +12,8 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 
 /**
  * AI 서버 POST /assistant/chat (agent-secretary.md 9장). AI 서버는 내부망에만 있다(C-8).
@@ -33,14 +35,26 @@ class AssistantClient {
         this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
     }
 
-    ChatResponse chat(String authorization, ChatRequest request) {
+    /** AI 서버의 답과 그 턴에 쓴 토큰. 토큰은 하루 사용량으로 세고 화면에는 넘기지 않는다. */
+    record Reply(String answer, List<Map<String, Object>> proposals, String traceId, Long tokens) {
+
+        ChatResponse response() {
+            return new ChatResponse(answer, proposals, traceId);
+        }
+
+        long usedTokens() {
+            return tokens == null ? 0 : tokens;
+        }
+    }
+
+    Reply chat(String authorization, ChatRequest request) {
         try {
             return restClient.post()
                 .uri("/assistant/chat")
                 .header(HttpHeaders.AUTHORIZATION, authorization)
                 .body(request)
                 .retrieve()
-                .body(ChatResponse.class);
+                .body(Reply.class);
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().isSameCodeAs(HttpStatus.TOO_MANY_REQUESTS)) {
                 // AI 서버 전체 동시 실행 한도(8턴)에 걸렸다.

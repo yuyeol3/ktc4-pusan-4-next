@@ -10,7 +10,7 @@ import java.util.UUID;
 
 /**
  * 비서 대화 중계 (api.md 3.14). 인증은 앞단 인터셉터가 했다. 여기서는 맥락의 업로드·거래가 요청한 사용자의 것인지 보고,
- * 사용자별 한도를 센 뒤 AI 서버로 넘긴다. 대화 기록은 저장하지 않는다(C-12).
+ * 사용자별 한도(턴 수, 하루 토큰)를 센 뒤 AI 서버로 넘긴다. 대화 기록은 저장하지 않는다(C-12).
  */
 @Service
 public class AssistantRelayService {
@@ -18,17 +18,20 @@ public class AssistantRelayService {
     private final UploadBatchService batchService;
     private final TransactionService transactionService;
     private final AssistantRateLimiter rateLimiter;
+    private final AssistantTokenBudget tokenBudget;
     private final AssistantClient client;
 
     AssistantRelayService(
         UploadBatchService batchService,
         TransactionService transactionService,
         AssistantRateLimiter rateLimiter,
+        AssistantTokenBudget tokenBudget,
         AssistantClient client
     ) {
         this.batchService = batchService;
         this.transactionService = transactionService;
         this.rateLimiter = rateLimiter;
+        this.tokenBudget = tokenBudget;
         this.client = client;
     }
 
@@ -42,7 +45,10 @@ public class AssistantRelayService {
             transactionService.get(userId, context.transactionId());
         }
         try (AssistantRateLimiter.Lease ignored = rateLimiter.acquire(userId)) {
-            return client.chat(authorization, request);
+            tokenBudget.check(userId);
+            AssistantClient.Reply reply = client.chat(authorization, request);
+            tokenBudget.record(userId, reply.usedTokens());
+            return reply.response();
         }
     }
 }

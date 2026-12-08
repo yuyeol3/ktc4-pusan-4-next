@@ -153,3 +153,24 @@ def test_깨진_인자는_결과로_돌려준다():
     out = run(api, "도움말")
 
     assert out["calls"][0][2]["error"] == "BAD_ARGUMENTS"
+
+
+def used(response, total: int):
+    response.usage = SimpleNamespace(total_tokens=total)
+    return response
+
+
+def test_턴에서_쓴_토큰_합을_돌려준다():
+    api = FakeAPI(used(reply(None, ("get_help", {"topic": "질문"})), 1200), used(reply("질문 화면에서 답하시면 됩니다."), 300))
+
+    assert run(api, "질문은 어디서 답해?")["tokens"] == 1500
+
+
+def test_대화_기록은_최근_것부터_정해진_글자_수까지만_보낸다():
+    history = [{"role": "user" if i % 2 == 0 else "assistant", "content": str(i) * 2000} for i in range(5)]
+    api = FakeAPI(reply("안내드리겠습니다."))
+
+    run(api, "다음엔 뭘 해?", history=history)
+
+    sent = [m["content"] for m in api.requests[0]["messages"][1:-1]]
+    assert sent == [str(i) * 2000 for i in (2, 3, 4)]  # 6,000자. 오래된 두 개는 뺀다
