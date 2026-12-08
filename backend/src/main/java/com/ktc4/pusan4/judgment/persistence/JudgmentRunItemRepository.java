@@ -30,6 +30,20 @@ interface JudgmentRunItemRepository extends Repository<JudgmentRunItemEntity, Ju
     @Modifying
     @Query("""
         update JudgmentRunItemEntity item
+        set item.status = 'SUCCEEDED',
+            item.processedAt = :now
+        where item.key.runId = :runId
+          and item.key.transactionId in :transactionIds
+        """)
+    int succeedAll(
+        @Param("runId") UUID runId,
+        @Param("transactionIds") List<UUID> transactionIds,
+        @Param("now") OffsetDateTime now
+    );
+
+    @Modifying
+    @Query("""
+        update JudgmentRunItemEntity item
         set item.status = 'FAILED',
             item.errorCode = :errorCode,
             item.errorMessage = :message,

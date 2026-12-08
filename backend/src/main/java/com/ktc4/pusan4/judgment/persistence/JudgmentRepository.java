@@ -74,4 +74,17 @@ interface JudgmentRepository extends Repository<JudgmentEntity, UUID>, JudgmentR
         where judgment.transactionId = :transactionId
         """)
     int findNextRevision(@Param("transactionId") UUID transactionId);
+
+    /** 판정이 한 번도 없는 거래는 빠진다. */
+    @Query("""
+        select new com.ktc4.pusan4.judgment.persistence.JudgmentRepository$LatestRevision(
+            judgment.transactionId, max(judgment.revision))
+        from JudgmentEntity judgment
+        where judgment.transactionId in :transactionIds
+        group by judgment.transactionId
+        """)
+    List<LatestRevision> findLatestRevisions(@Param("transactionIds") Collection<UUID> transactionIds);
+
+    record LatestRevision(UUID transactionId, Integer revision) {
+    }
 }

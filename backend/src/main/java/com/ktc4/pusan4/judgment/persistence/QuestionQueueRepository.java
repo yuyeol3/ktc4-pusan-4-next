@@ -129,4 +129,22 @@ interface QuestionQueueRepository
         @Param("transactionId") UUID transactionId,
         @Param("judgmentId") UUID judgmentId
     );
+
+    // 위와 같은 일을 여러 거래에 한 문장으로 한다(run 묶음 판정). judgmentIds 는 이번에 만든 revision 이다.
+    @Modifying
+    @Query("""
+        update QuestionQueueEntity question
+        set question.status = 'CANCELED'
+        where question.status = 'PENDING'
+          and question.judgmentId in (
+            select judgment.id
+            from JudgmentEntity judgment
+            where judgment.transactionId in :transactionIds
+              and judgment.id not in :judgmentIds
+          )
+        """)
+    int cancelPendingOfOtherRevisions(
+        @Param("transactionIds") Collection<UUID> transactionIds,
+        @Param("judgmentIds") Collection<UUID> judgmentIds
+    );
 }

@@ -10,13 +10,14 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
- * run 을 만든 트랜잭션이 커밋된 뒤 판정 전용 스레드 풀(JudgmentRunExecutorConfiguration)에서 거래를 한 건씩 판정한다.
- * 건마다 따로 커밋해서, 한 건의 기술적 실패가 다른 건을 막지 않고 진행 상황이 폴링에 바로 보인다.
+ * run 을 만든 트랜잭션이 커밋된 뒤 판정 전용 스레드 풀(JudgmentRunExecutorConfiguration)에서 거래를 묶음(CHUNK_SIZE)씩 판정한다.
+ * 묶음마다 커밋해 진행 상황이 폴링에 보이고, 묶음이 실패하면 그 묶음만 한 건씩 다시 판정해 한 건의 기술적 실패가 다른 건을 막지 않는다.
  *
  * <p>실행 중에 서버가 내려가면 run 이 남는다. 1분마다 진행이 멈춘 run 을 실패로 끝낸다(JudgmentRunService.interruptStale).
  */
@@ -25,6 +26,8 @@ class JudgmentRunner {
 
     private static final Logger log = LoggerFactory.getLogger(JudgmentRunner.class);
     private static final String RUN_ID = "runId";
+    /** 한 트랜잭션에 판정할 거래 수. 진행률도 이만큼씩 오른다. */
+    static final int CHUNK_SIZE = 200;
 
     private final JudgmentRunService runService;
     private final TaskExecutor executor;
@@ -79,17 +82,36 @@ class JudgmentRunner {
             return;
         }
         JudgmentRunService.RunStart start = started.get();
-        for (UUID transactionId : start.transactionIds()) {
+        List<UUID> ids = start.transactionIds();
+        for (int from = 0; from < ids.size(); from += CHUNK_SIZE) {
+            List<UUID> chunk = ids.subList(from, Math.min(from + CHUNK_SIZE, ids.size()));
+            boolean running;
+            try {
+                running = runService.judgeChunk(runId, chunk, start.context(), start.references());
+            } catch (RuntimeException e) {
+                log.warn("판정 실행 {} 의 묶음({}건) 판정 실패. 한 건씩 다시 판정한다", runId, chunk.size(), e);
+                running = judgeOneByOne(runId, chunk, start);
+            }
+            if (!running) {
+                log.warn("판정 실행 {} 이 중단으로 끝나 남은 거래를 판정하지 않는다", runId);
+                return;
+            }
+        }
+        runService.complete(runId);
+    }
+
+    /** 실패한 거래만 실패로 남긴다. run 이 끝났으면 false 다. */
+    private boolean judgeOneByOne(UUID runId, List<UUID> transactionIds, JudgmentRunService.RunStart start) {
+        for (UUID transactionId : transactionIds) {
             try {
                 if (!runService.judgeItem(runId, transactionId, start.context(), start.references())) {
-                    log.warn("판정 실행 {} 이 중단으로 끝나 남은 거래를 판정하지 않는다", runId);
-                    return;
+                    return false;
                 }
             } catch (RuntimeException e) {
                 log.warn("판정 실행 {} 의 거래 {} 판정 실패", runId, transactionId, e);
                 runService.recordFailure(runId, transactionId);
             }
         }
-        runService.complete(runId);
+        return true;
     }
 }

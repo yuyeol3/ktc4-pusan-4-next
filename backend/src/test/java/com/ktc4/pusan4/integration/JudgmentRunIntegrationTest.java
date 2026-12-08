@@ -4,6 +4,8 @@ import com.ktc4.pusan4.judgment.domain.JudgmentRun;
 import com.ktc4.pusan4.judgment.domain.JudgmentRunFailure;
 import com.ktc4.pusan4.judgment.domain.JudgmentRunStatus;
 import com.ktc4.pusan4.judgment.domain.UserFact;
+import com.ktc4.pusan4.judgment.domain.Verdict;
+import com.ktc4.pusan4.judgment.persistence.JudgmentOverrideService;
 import com.ktc4.pusan4.judgment.persistence.JudgmentRunService;
 import com.ktc4.pusan4.judgment.persistence.UserFactPersistenceService;
 import com.ktc4.pusan4.shared.api.ApiException;
@@ -51,6 +53,9 @@ class JudgmentRunIntegrationTest {
 
     @Autowired
     private UserFactPersistenceService userFactService;
+
+    @Autowired
+    private JudgmentOverrideService overrideService;
 
     private UUID userId;
     private UUID batchId;
@@ -140,6 +145,36 @@ class JudgmentRunIntegrationTest {
     }
 
     @Test
+    void rerun_adds_revisions_cancels_old_pending_questions_and_keeps_an_override_current() {
+        // given: 첫 run 뒤 카페 두 건에 용도 질문이 대기 중이고, 그중 한 건은 사용자가 가능으로 수정했다
+        UUID cafe = insertTransaction("카페", "JUDGEABLE", "AUTO", "CLASSIFIED");
+        UUID overridden = insertTransaction("카페", "JUDGEABLE", "AUTO", "CLASSIFIED");
+        awaitFinished(runService.create(userId, batchId, contextId).id());
+        UUID firstCafeJudgment = currentJudgmentId(cafe);
+        UUID overrideRevision = overrideService.override(
+            userId, currentJudgmentId(overridden), Verdict.AVAILABLE, "거래처 미팅");
+
+        // when
+        JudgmentRun rerun = awaitFinished(runService.create(userId, batchId, contextId).id());
+
+        // then
+        assertThat(rerun.status()).isEqualTo(JudgmentRunStatus.COMPLETED);
+        UUID secondCafeJudgment = jdbcTemplate.queryForObject(
+            "select id from judgment where transaction_id = ? and revision = 2", UUID.class, cafe);
+        assertThat(currentJudgmentId(cafe)).isEqualTo(secondCafeJudgment);
+        assertThat(questionStatuses(firstCafeJudgment)).containsExactly("CANCELED");
+        assertThat(questionStatuses(secondCafeJudgment)).containsExactly("PENDING");
+        assertThat(jdbcTemplate.queryForObject(
+            "select max(revision) from judgment where transaction_id = ?", Integer.class, overridden)).isEqualTo(3);
+        assertThat(currentJudgmentId(overridden)).isEqualTo(overrideRevision);
+        assertThat(jdbcTemplate.queryForObject("""
+            select count(*) from judgment_citation c join judgment j on j.id = c.judgment_id
+            where j.transaction_id = ? and j.revision = 2
+            """, Integer.class, cafe)).isEqualTo(jdbcTemplate.queryForObject(
+            "select count(*) from judgment_citation where judgment_id = ?", Integer.class, firstCafeJudgment));
+    }
+
+    @Test
     void run_with_no_targets_completes_with_zero_counts() {
         JudgmentRun finished = awaitFinished(runService.create(userId, batchId, contextId).id());
 
@@ -193,6 +228,16 @@ class JudgmentRunIntegrationTest {
             }
         }
         throw new AssertionError("run " + runId + " did not finish in time");
+    }
+
+    private UUID currentJudgmentId(UUID transactionId) {
+        return jdbcTemplate.queryForObject(
+            "select current_judgment_id from transaction where id = ?", UUID.class, transactionId);
+    }
+
+    private List<String> questionStatuses(UUID judgmentId) {
+        return jdbcTemplate.queryForList(
+            "select status from question_queue where judgment_id = ?", String.class, judgmentId);
     }
 
     private UUID insertUser() {

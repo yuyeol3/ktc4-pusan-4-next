@@ -95,7 +95,11 @@ class JudgmentRunEntity {
     }
 
     void recordSuccess(OffsetDateTime now) {
-        processedCount++;
+        recordSuccess(1, now);
+    }
+
+    void recordSuccess(int count, OffsetDateTime now) {
+        processedCount += count;
         lastProgressAt = now;
     }
 
