@@ -193,6 +193,8 @@ Question
 │
 ├── questions/
 │   ├── GET                             룰엔진 확인 질문 목록
+│   ├── summary/
+│   │   └── GET                         남은 질문 집계
 │   ├── memory-suggestions/
 │   │   └── GET                         기억으로 채울 수 있는 답
 │   └── bulk-answer/
@@ -200,6 +202,8 @@ Question
 │
 ├── question-responses/
 │   ├── POST                            확인 질문 응답 및 부분 재판정
+│   ├── batch/
+│   │   └── POST                        여러 질문 그룹 묶음 응답
 │   └── withdraw/
 │       └── POST                        답 취소 및 부분 재판정
 │
@@ -2543,6 +2547,34 @@ merchant_norm
 
 프론트가 "확인 필요 24건 · 340,000원"을 표시하기 위한 값이다.
 
+## `GET /api/v1/questions/summary`
+
+이 Batch의 `PENDING` 질문을 질문 코드(`code`), 가맹점(`merchantNorm`), 소명 대기 여부(`awaiting`)별로 센다. 비서가 질문이 많아도 페이지를 넘기지 않고 묶어서 묻는 데 쓴다. 남의 Batch이면 빈 목록을 돌려준다.
+
+쿼리: `batchId`(UUID, 필수)
+
+응답 `200`:
+
+```json
+{
+  "items": [
+    {
+      "code": "CAFE_PURPOSE",
+      "factType": "용도",
+      "questionText": "이 카페 결제는 어떤 용도였나요?",
+      "options": ["업무미팅", "개인", "혼자작업"],
+      "merchant": "스타벅스",
+      "groupCount": 12,
+      "questionCount": 12,
+      "totalAmount": 87000,
+      "awaiting": false
+    }
+  ]
+}
+```
+
+정렬은 `questionCount DESC, totalAmount DESC, merchant ASC`다. `awaiting = true`인 줄은 소명 대기 거래의 질문이 섞인 그룹들이라 일괄 응답에서 빠지고 건마다 답한다.
+
 ---
 
 # 3.10 Question 응답
@@ -2752,6 +2784,39 @@ UserFact는 고치지 않는다. 최신 version이 취소이면 그 (Batch, `sco
 
 요청에 `CANCELED` Question이 섞여 있어도 하나라도 살아 있으면 그 그룹을 취소한다. 응답(3.10)은 하나라도 `CANCELED`면 막는 것과 다르다. 화면이 들고 있던 목록이 오래되어도 취소는 같은 결과가 되기 때문이다.
 
+## `POST /api/v1/question-responses/batch`
+
+여러 질문 그룹을 한 트랜잭션에 답하고 영향받는 거래를 한 번씩만 재판정한다. 기억으로 채우기(3.14)와 비서 묶음 카드 적용에서 쓴다.
+
+요청:
+
+```json
+{
+  "items": [
+    {
+      "questionIds": ["0199a1..."],
+      "answer": { "value": "업무미팅" },
+      "source": "MEMORY",
+      "memoryId": "0199mem-..."
+    }
+  ]
+}
+```
+
+`items`는 1개부터 10,000개까지 받는다. 각 항목은 `POST /api/v1/question-responses`와 같은 규칙으로 검증하고, 모두 한 Batch여야 하며 같은 그룹(`groupKey`, `factType`)을 두 번 담을 수 없다. 하나라도 맞지 않으면 아무것도 바꾸지 않는다.
+
+응답 `200`:
+
+```json
+{
+  "answeredCount": 12,
+  "factIds": ["0199fact-..."],
+  "rejudgedTransactionCount": 12
+}
+```
+
+에러는 단건 응답과 같다(`400 VALIDATION_ERROR`, `404 QUESTION_NOT_FOUND`·`MEMORY_NOT_FOUND`, `409 QUESTION_NOT_ANSWERABLE`·`QUESTION_GROUP_MISMATCH`, `422 INVALID_ANSWER_VALUE`·`QUESTIONS_FROM_DIFFERENT_BATCHES`).
+
 ---
 
 # 3.11 Question 일괄 응답
@@ -2779,6 +2844,10 @@ UserFact는 고치지 않는다. 최신 version이 취소이면 그 (Batch, `sco
 | batchId | UUID | Y | 이 Batch의 `PENDING` Question만 대상 |
 | factType | string | Y | RuleCard `question.fact_type` 값 |
 | answer.value | string | Y | 대상 Question의 `options`에 포함되는 값 |
+| merchants | string[] | N | 1개부터 100개까지의 `merchantNorm`. 있으면 이 가맹점의 그룹만 답한다. `source = "ASSISTANT"`와 함께 쓴다 |
+| source | enum | N | 없으면 `BULK`. 가맹점을 집은 비서 카드만 `ASSISTANT`를 쓴다 |
+
+`merchants`와 `source = "ASSISTANT"`는 함께 보내거나 함께 빼야 한다. `source`에 다른 값을 보내거나 하나만 보내면 `400 VALIDATION_ERROR`다. `merchants`를 보내면 그 밖의 그룹은 `skippedCount`로 센다.
 
 대상은 다음을 모두 만족하는 Question이다.
 
