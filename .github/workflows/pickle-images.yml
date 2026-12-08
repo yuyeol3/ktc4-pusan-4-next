@@ -51,6 +51,5 @@ jobs:
           tags: ${{ steps.prefix.outputs.value }}/${{ matrix.name }}:${{ github.sha }}
           build-args: |
             RULES_COMMIT_SHA=${{ github.sha }}
-            VITE_KAKAO_REST_API_KEY=${{ vars.KAKAO_REST_API_KEY }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}

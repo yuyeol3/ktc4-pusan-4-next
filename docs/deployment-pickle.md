@@ -67,4 +67,4 @@ journalctl -u ktc4-pickle-poll.service -f
 ```
 
 그다음 pickle 콘솔의 VM 「도메인·포트」에서 플랫폼 서브도메인을 `WEB_PORT`(기본 8080)에 연결한다.
-카카오 로그인을 쓰면 카카오 앱의 redirect URI 와 `APP_AUTH_KAKAO_REDIRECT_URI` 를 그 https 주소로 맞춘다.
+카카오 로그인은 pickle 에서 쓰지 않는다. 키를 넘기지 않아 화면은 카카오 버튼을 숨기고 서버는 카카오 로그인에 503 을 준다.

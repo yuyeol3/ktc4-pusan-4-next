@@ -35,3 +35,10 @@
 - 위 워크플로만 쓰던 `tools/pr_discord_bot.py` 와 테스트, 운영진이 관리하던 `.github/CODEOWNERS` 도 지웠다.
 - README 의 배포 절, `docs/deployment.md` 머리에 AWS 운영이 끝났고 지금은 pickle 이라는 안내를 붙였다. `backend/README.md` 의 코드 건강도 절은 로컬 생성만 남겼다.
 - 왜: 사용자 요청. fork 에는 secret 이 없어 이 워크플로들이 PR 마다 실패만 했고, private repo 라 Actions 시간도 한도가 있다. 코드 건강도 리포트는 백엔드 테스트를 한 번 더 돌려 시간을 두 배로 쓴다.
+
+## 13:40 pickle 배포에서 카카오 로그인 설정 제거, repo public 전환
+
+- 브랜치: chore/pickle-no-kakao, 커밋 4309d2d4
+- pickle compose, env 예시, 이미지 워크플로에서 카카오 키 설정을 뺐다. 코드는 그대로다. 키가 비면 화면은 카카오 버튼을 숨기고(`kakaoAvailable`) 서버는 503 `KAKAO_LOGIN_UNAVAILABLE` 을 주도록 이미 되어 있다.
+- 왜: 사용자 결정("카카오 로그인은 걍 빼죠"). pickle 서브도메인용 카카오 앱 설정을 하지 않는다.
+- repo 를 public 으로 바꿨다(사용자 결정). VM 이 토큰 없이 clone 하고 GHCR 이미지를 받기 위해서다. 바꾸기 전에 팀 repo 이후 변경에 secret 이 없는지 확인했다(`pickle.env` 는 gitignore).
