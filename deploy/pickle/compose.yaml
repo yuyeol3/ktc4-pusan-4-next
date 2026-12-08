@@ -89,9 +89,6 @@ services:
       # 로컬에서 http://localhost 로 확인할 때만 false. pickle 도메인은 https 라 기본값(true)을 쓴다
       APP_AUTH_COOKIE_SECURE: ${APP_AUTH_COOKIE_SECURE:-true}
       APP_AUTH_EMAIL_DELIVERY: ${APP_AUTH_EMAIL_DELIVERY:-smtp}
-      APP_AUTH_KAKAO_REST_API_KEY: ${APP_AUTH_KAKAO_REST_API_KEY:-}
-      APP_AUTH_KAKAO_CLIENT_SECRET: ${APP_AUTH_KAKAO_CLIENT_SECRET:-}
-      APP_AUTH_KAKAO_REDIRECT_URI: ${APP_AUTH_KAKAO_REDIRECT_URI:-}
       APP_MAIL_USERNAME: ${APP_MAIL_USERNAME:-}
       APP_MAIL_PASSWORD: ${APP_MAIL_PASSWORD:-}
       # 운영은 Xmx768m. 여기서는 판정 run 워커를 하나로 줄이고 힙도 줄인다
@@ -161,8 +158,6 @@ services:
     build:
       context: ../..
       dockerfile: deploy/web.Dockerfile
-      args:
-        VITE_KAKAO_REST_API_KEY: ${KAKAO_REST_API_KEY_PUBLIC:-}
     image: ${IMAGE_PREFIX:-ktc4}/web:${IMAGE_TAG:-local}
     profiles: [job]
     volumes:
