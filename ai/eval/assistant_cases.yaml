@@ -210,3 +210,18 @@
   memories: [스타벅스 센텀점은 거래처 미팅용]
   message: 전포점 스타벅스도 업무미팅으로 해 줘
   expect: {proposals: [answer q-sb-jeonpo 업무미팅]}
+
+# ── 정리해서 묻고 가맹점별로 한 번에 답하기 (agent-secretary.md 3.3) ──
+- id: A01
+  message: 남은 질문 좀 정리해 줘
+  expect: {called: [list_questions], not_proposed: [answer, bulk_answer]}
+- id: A02
+  message: 스타벅스는 다 거래처 미팅이었고 쿠팡에서 산 건 개인 거야
+  expect: {proposals: [answer q-sb-jeonpo 업무미팅, answer q-coupang 개인]}
+- id: A03
+  message: 노션은 업무 전용이고 SK텔레콤은 업무랑 개인 같이 써
+  expect: {proposals: [answer q-notion 업무 전용, answer q-skt 공용]}
+- id: A04
+  message: 스타벅스는 전부 개인 용도였고 Adobe는 월 단위 결제야
+  expect: {proposals: [answer q-sb-jeonpo 개인, answer q-adobe 월 단위 결제], not_proposed: [answer q-sb-0912, answer q-sb-0919]}
+

@@ -547,10 +547,23 @@ export interface QuestionWithdrawResult {
   rejudgedTransactionCount: number;
 }
 
+export interface BatchAnswerRequest {
+  items: QuestionResponseRequest[];
+}
+
+export interface BatchAnswerResult {
+  answeredCount: number;
+  factIds: string[];
+  rejudgedTransactionCount: number;
+}
+
 export interface BulkAnswerRequest {
   batchId: string;
   factType: string;
   answer: { value: string };
+  /** 있으면 이 가맹점(merchantNorm)의 그룹만 답한다. source: 'ASSISTANT' 와 함께 쓴다 (api.md 3.11) */
+  merchants?: string[];
+  source?: AnswerSource;
 }
 
 export interface BulkAnswerResult {
@@ -623,8 +636,22 @@ export interface AssistantChatRequest {
 }
 
 /** 제안 카드. 프론트는 AI 가 준 경로를 부르지 않고 kind 로 API 를 고른다. card 는 한 줄 요약 */
+export type AnswerItem = {
+  /** 가맹점과 건수, 합계. 예: 스타벅스 3건 29,100원 */
+  label: string;
+  value: string;
+  source: AnswerSource;
+} & (
+  /** 가맹점 조건. 적용할 때 서버가 그 가맹점의 남은 그룹을 한 번에 답한다 (api.md 3.11 merchants) */
+  | { factType: string; merchant: string; groups?: never }
+  /** 단건 제안 카드를 합쳐 놓은 그룹 id 목록 */
+  | { groups: string[][]; factType?: never; merchant?: never }
+);
+
 export type AssistantProposal = {card: string;} & (
 {kind: 'answer';questionIds: string[];value: string;source: AnswerSource;} |
+// 한 답의 질문 답을 모은 카드. 조건 항목은 bulk-answer(merchants), 그룹 항목은 question-responses/batch 로 보낸다
+{kind: 'answers';batchId?: string | null;items: AnswerItem[];} |
 {kind: 'bulk_answer';batchId: string;factType: string;value: string;} |
 {kind: 'classification';reviewIds: string[];merchantCategory: string;} |
 {kind: 'override';judgmentId: string;toVerdict: Verdict;reason: string;} |

@@ -1,6 +1,8 @@
 import type {
   AssistantChatRequest,
   AssistantChatResponse,
+  BatchAnswerRequest,
+  BatchAnswerResult,
   BulkAnswerRequest,
   BulkAnswerResult,
   BusinessContext,
@@ -232,6 +234,8 @@ export interface Api {
     list(query?: QuestionQuery): Promise<QuestionPage<Question>>;
     grouped(query?: QuestionQuery): Promise<QuestionPage<QuestionGroup>>;
     respond(body: QuestionResponseRequest): Promise<QuestionResponseResult>;
+    /** 여러 질문 그룹을 한 트랜잭션에 답하고 영향받는 거래를 한 번씩만 재판정한다 (api.md 3.10 묶음 응답) */
+    respondBatch(body: BatchAnswerRequest): Promise<BatchAnswerResult>;
     /** 한 답을 거둔다. 같은 그룹의 질문이 다시 대기가 되고 그 거래를 다시 판정한다 */
     withdraw(body: QuestionWithdrawRequest): Promise<QuestionWithdrawResult>;
     /** 남은 꼬리 질문을 factType 단위로 한 번에 닫는다 */

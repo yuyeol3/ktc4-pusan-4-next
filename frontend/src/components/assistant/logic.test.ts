@@ -8,7 +8,8 @@ const fakeApi = () => {
   const api = {
     questions: {
       respond: vi.fn().mockResolvedValue({ answeredCount: 1, factId: 'f', rejudgedTransactionCount: 2 }),
-      bulkAnswer: vi.fn().mockResolvedValue({ answeredCount: 3 })
+      respondBatch: vi.fn().mockResolvedValue({ answeredCount: 3, factIds: ['f1', 'f2', 'f3'], rejudgedTransactionCount: 3 }),
+      bulkAnswer: vi.fn().mockResolvedValue({ answeredCount: 3, rejudgedTransactionCount: 3 })
     },
     classificationReviews: { respond: vi.fn().mockResolvedValue({ resolvedCount: 1, merchantCategory: '해외SaaS', judgedCount: 0 }) },
     judgments: { override: vi.fn().mockResolvedValue({}) },
@@ -50,6 +51,57 @@ describe('applyProposal', () => {
     expect(api.judgments.override).toHaveBeenCalledWith('j1', { toVerdict: 'AVAILABLE', reason: '미팅이었어' }, 'key-1');
     expect(api.handoffNotes.create).toHaveBeenCalledWith({ text: '안분 비율은?', transactionIds: ['t1'] });
     expect(navigate).toHaveBeenCalledWith('/questions');
+  });
+
+  const answers: AssistantProposal = { ...card, kind: 'answers', batchId: 'b1', items: [
+    { label: '스타벅스 2건 9,800원', value: '업무미팅', source: 'ASSISTANT', factType: '용도', merchant: '스타벅스' },
+    { label: '이디야 1건 4,500원', value: '업무미팅', source: 'ASSISTANT', factType: '용도', merchant: '이디야' },
+    { label: '쿠팡 1건 45,000원', value: '개인', source: 'ASSISTANT', factType: '업무용여부', merchant: '쿠팡' },
+    { label: 'SK텔레콤 1건 78,000원', value: '전용', source: 'PREVIOUS_ANSWER', groups: [['q4']] }] };
+
+  it('묶음 카드는 조건 항목은 bulk-answer(merchants)로, 그룹 항목은 묶음 응답 API 한 번으로 보낸다', async () => {
+    const { api, typed } = fakeApi();
+    api.questions.bulkAnswer
+      .mockResolvedValueOnce({ answeredCount: 3, rejudgedTransactionCount: 3 })
+      .mockResolvedValueOnce({ answeredCount: 1, rejudgedTransactionCount: 1 });
+    api.questions.respondBatch.mockResolvedValueOnce({ answeredCount: 1, factIds: ['f4'], rejudgedTransactionCount: 1 });
+
+    const result = await applyProposal(typed, answers, navigate, 'key-1');
+
+    expect(api.questions.bulkAnswer.mock.calls.map(([body]) => body)).toEqual([
+      { batchId: 'b1', factType: '용도', answer: { value: '업무미팅' }, merchants: ['스타벅스', '이디야'], source: 'ASSISTANT' },
+      { batchId: 'b1', factType: '업무용여부', answer: { value: '개인' }, merchants: ['쿠팡'], source: 'ASSISTANT' }
+    ]);
+    expect(api.questions.respondBatch).toHaveBeenCalledWith({
+      items: [{ questionIds: ['q4'], answer: { value: '전용' }, source: 'PREVIOUS_ANSWER' }]
+    });
+    expect(result).toBe('질문 5개에 답하고 거래 5건을 다시 판정했습니다.');
+  });
+
+  it('묶음 카드는 일부 묶음이 실패해도 나머지를 답하고 못 한 수를 알린다. 전부 실패하면 실패다', async () => {
+    const { api, typed } = fakeApi();
+    const conflict = new Error('409');
+    api.questions.bulkAnswer
+      .mockRejectedValueOnce(conflict)
+      .mockResolvedValueOnce({ answeredCount: 1, rejudgedTransactionCount: 1 });
+    api.questions.respondBatch.mockResolvedValueOnce({ answeredCount: 1, factIds: ['f4'], rejudgedTransactionCount: 1 });
+
+    expect(await applyProposal(typed, answers, navigate, 'key-1')).toBe(
+      '질문 2개에 답하고 거래 2건을 다시 판정했습니다. 1개 묶음은 그사이 바뀌어 답하지 못했습니다. 질문 화면에서 확인해 주세요.'
+    );
+    expect(api.questions.bulkAnswer).toHaveBeenCalledTimes(2);
+    expect(api.questions.respondBatch).toHaveBeenCalledTimes(1);
+
+    api.questions.bulkAnswer.mockRejectedValue(conflict);
+    api.questions.respondBatch.mockRejectedValue(conflict);
+    await expect(applyProposal(typed, answers, navigate, 'key-1')).rejects.toBe(conflict);
+  });
+
+  it('업로드 정보가 빠진 조건 묶음 카드는 적용하지 않는다', () => {
+    expect(blockedReason({
+      ...card, kind: 'answers', items: [{ label: '스타벅스', value: '개인', source: 'ASSISTANT', factType: '용도', merchant: '스타벅스' }]
+    })).not.toBeNull();
+    expect(blockedReason(answers)).toBeNull();
   });
 
   it('확인 필요로 바꾸는 카드와 모르는 화면 이동은 적용하지 않는다', () => {

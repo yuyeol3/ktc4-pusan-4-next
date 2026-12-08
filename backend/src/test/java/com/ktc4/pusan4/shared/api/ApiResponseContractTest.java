@@ -27,6 +27,7 @@ import com.ktc4.pusan4.judgment.domain.RuleCandidateStatus;
 import com.ktc4.pusan4.judgment.domain.RuleSet;
 import com.ktc4.pusan4.judgment.domain.StatuteVersion;
 import com.ktc4.pusan4.judgment.domain.Verdict;
+import com.ktc4.pusan4.judgment.persistence.BatchAnswerResult;
 import com.ktc4.pusan4.judgment.persistence.BulkAnswerResult;
 import com.ktc4.pusan4.judgment.persistence.BusinessContextRevisionService;
 import com.ktc4.pusan4.judgment.persistence.JudgmentOverrideService;
@@ -268,7 +269,10 @@ class ApiResponseContractTest {
         given(questionAnswerService.answer(any(), any(), any(), any(), any()))
             .willReturn(new QuestionAnswerResult(1, UUID.fromString(ID), 1));
         given(questionAnswerService.withdraw(any(), any())).willReturn(new QuestionWithdrawResult(1, 1));
-        given(questionAnswerService.bulkAnswer(any(), any(), any(), any()))
+        given(questionAnswerService.answerAll(any(), any()))
+            .willReturn(new BatchAnswerResult(1, List.of(UUID.fromString(ID)), 1));
+        given(questionQueryService.findPending(any(), any())).willReturn(List.of(question));
+        given(questionAnswerService.bulkAnswer(any(), any(), any(), any(), any()))
             .willReturn(new BulkAnswerResult(1, 0, 0, List.of(UUID.fromString(ID)), 1, new PendingTotal(0, 0L)));
 
         given(statuteService.get(anyLong())).willReturn(new StatuteVersion(1523, "소득세법시행령-67-4",
@@ -371,6 +375,10 @@ class ApiResponseContractTest {
             Arguments.of("POST", "/api/v1/question-responses/withdraw", """
                 {"questionIds": ["%s"]}
                 """.formatted(ID), 200),
+            Arguments.of("POST", "/api/v1/question-responses/batch", """
+                {"items": [{"questionIds": ["%s"], "answer": {"value": "사업"}}]}
+                """.formatted(ID), 200),
+            Arguments.of("GET", "/api/v1/questions/summary?batchId=" + ID, null, 200),
             Arguments.of("GET", "/api/v1/statutes/1523", null, 200),
             Arguments.of("GET", "/api/v1/admin/rule-candidates", null, 200),
             Arguments.of("POST", "/api/v1/admin/rule-candidates/1/approve", null, 200),

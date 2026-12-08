@@ -155,7 +155,7 @@ def test_말로_답하면_실제_질문_id_로_바꾼_카드를_만든다():
 
     assert out == {"status": "proposed", "card": "SK텔레콤 9/15 78,000원 답변: '업무와 개인 둘 다'"}
     assert t.proposals == [{"kind": "answer", "questionIds": ["q-skt"], "value": "공용", "source": "ASSISTANT",
-                            "card": "SK텔레콤 9/15 78,000원 답변: '업무와 개인 둘 다'"}]
+                            "label": "SK텔레콤 9/15 78,000원", "card": "SK텔레콤 9/15 78,000원 답변: '업무와 개인 둘 다'"}]
 
 
 def test_지난번_답은_A등급이고_충돌이_없고_같은_값일_때만_된다():
@@ -283,11 +283,11 @@ def test_카테고리_사본이_원본과_같다():
     assert tools.CATEGORIES == yaml.safe_load((ROOT / "rules" / "categories.yaml").read_text(encoding="utf-8"))["categories"]
 
 
-def test_화면별_도구는_10개_이하이고_모두_정의돼_있다():
-    # 9개였다. 기억(memory)은 화면과 상관없이 대화 중에 생겨 모든 화면에 더했다(agent-secretary.md 4장)
+def test_화면별_도구는_11개_이하이고_모두_정의돼_있다():
+    # 9개였다. 기억(memory)을 모든 화면에, 가맹점별로 한 번에 답하기(propose_answers)를 질문 화면에 더했다(agent-secretary.md 4장)
     for screen in [*tools.SCREEN_TOOLS, "/upload", None]:
         names = tools.tools_for(screen)
-        assert len(names) <= 10 and len(set(names)) == len(names) and set(names) <= set(TOOL_DEFS)
+        assert len(names) <= 11 and len(set(names)) == len(names) and set(names) <= set(TOOL_DEFS)
     assert set().union(*(tools.tools_for(s) for s in [*tools.SCREEN_TOOLS, None])) == set(TOOL_DEFS)
     assert tools.tools_for("/results/abc") == tools.tools_for("/results")
 
@@ -340,3 +340,107 @@ def test_세무대리인_질문_문구의_숫자와_조문도_검사한다():
 
     t.add_handoff_note("스타벅스 12,800원 결제에 소득세법 제27조가 적용되는지", [], quote)
     assert t.proposals[0]["text"] == "스타벅스 12,800원 결제에 소득세법 제27조가 적용되는지"
+
+
+# ── 가맹점별로 한 번에 답하기 (agent-secretary.md 3.3) ──
+
+SAID = "스타벅스는 다 거래처 미팅이고 쿠팡에서 산 건 개인 거야"
+
+
+def answer(merchant, fact_type, value, quote):
+    return {"merchant": merchant, "fact_type": fact_type, "value": value, "quote": quote}
+
+
+def test_남은_질문을_질문_종류와_가맹점별로_센다():
+    out = turn().list_questions(None, None)
+
+    starbucks = [r for r in out["by_merchant"] if r["merchant"] == "스타벅스"]
+    assert starbucks == [
+        {"fact_type": "용도", "question": "이 카페 결제는 어떤 용도였나요?", "merchant": "스타벅스",
+         "options": ["업무미팅", "개인", "혼자작업"], "groups": 2, "count": 2, "total_amount": 19300, "presumed": True},
+        {"fact_type": "용도", "question": "이 카페 결제는 어떤 용도였나요?", "merchant": "스타벅스",
+         "options": ["업무미팅", "개인", "혼자작업"], "groups": 1, "count": 1, "total_amount": 9800, "presumed": False},
+    ]
+
+
+def test_가맹점별_답을_카드_한_장에_담고_소명_대기는_뺀다():
+    t = turn(user=SAID)
+
+    out = t.run("propose_answers", {"answers": [answer("스타벅스", "용도", "업무미팅", "스타벅스는 다 거래처 미팅"),
+                                                answer("쿠팡", "업무용여부", "개인", "쿠팡에서 산 건 개인")]})
+
+    assert out["presumed_left"] == 2
+    [card] = t.proposals
+    assert card["kind"] == "answers" and card["batchId"] == BATCH
+    assert card["items"] == [
+        {"label": "스타벅스 1건 9,800원", "value": "업무미팅", "source": "ASSISTANT", "factType": "용도", "merchant": "스타벅스"},
+        {"label": "쿠팡 1건 45,000원", "value": "개인", "source": "ASSISTANT", "factType": "업무용여부", "merchant": "쿠팡"},
+    ]
+    assert card["card"] == "질문 답변: 스타벅스 1건 9,800원 '거래처 접대', 쿠팡 1건 45,000원 '개인 용도'"
+
+
+@pytest.mark.parametrize(("item", "error"), [
+    (answer("스타벅스", "용도", "업무미팅", "다 거래처 미팅이고"), "AMBIGUOUS_TARGET"),  # 그 가맹점을 말하지 않았다
+    (answer("스타벅스", "용도", "업무", "스타벅스는 다 거래처 미팅"), "INVALID_OPTION"),
+    (answer("이디야커피", "용도", "업무미팅", "스타벅스는 다 거래처 미팅"), "NOTHING_TO_ANSWER"),
+    (answer("스타벅스", "용도", "업무미팅", "스타벅스는 전부 미팅이었어"), "QUOTE_NOT_FOUND"),
+])
+def test_근거가_맞지_않으면_카드를_만들지_않는다(item, error):
+    t = turn(user=SAID)
+
+    assert t.run("propose_answers", {"answers": [item]})["error"] == error
+    assert t.proposals == []
+
+
+def test_같은_가맹점을_두_번_담지_않는다():
+    item = answer("스타벅스", "용도", "업무미팅", "스타벅스는 다 거래처 미팅")
+
+    assert turn(user=SAID).run("propose_answers", {"answers": [item, item]})["error"] == "DUPLICATE"
+
+
+def test_깨진_답_목록은_거절한다():
+    assert turn(user=SAID).run("propose_answers", {"answers": "스타벅스"})["error"] == "EMPTY"
+
+
+def test_한_번_카드에_담은_질문은_다른_카드로_또_만들지_않는다():
+    t = turn(user=SAID)
+    t.run("propose_answers", {"answers": [answer("쿠팡", "업무용여부", "개인", "쿠팡에서 산 건 개인")]})
+    g = next(x["ref"] for x in t.list_questions("쿠팡", None)["groups"])
+
+    out = t.run("propose_answer", {"group": g, "value": "개인", "basis": "user_said", "quote": "쿠팡에서 산 건 개인"})
+
+    assert out["error"] == "ALREADY_PROPOSED" and len(t.proposals) == 1
+
+
+def test_한_답의_질문_답_카드는_한_장으로_모은다():
+    t = turn(user=SAID)
+    refs = {g["merchant"]: g["ref"] for g in t.list_questions(None, None)["groups"] if g["fact_type"] != "용도"}
+    t.run("propose_answer", {"group": refs["SK텔레콤"], "value": "전용", "basis": "previous_answer", "quote": None})
+    t.run("propose_navigation", {"route": "/results"})
+    t.run("propose_answers", {"answers": [answer("쿠팡", "업무용여부", "개인", "쿠팡에서 산 건 개인")]})
+
+    merged = tools.merge_answers(t.proposals, BATCH)
+
+    assert [p["kind"] for p in merged] == ["answers", "navigation"]
+    assert merged[0]["batchId"] == BATCH
+    assert merged[0]["items"] == [
+        {"label": "SK텔레콤 9/15 78,000원", "value": "전용", "source": "PREVIOUS_ANSWER", "groups": [["q-skt"]]},
+        {"label": "쿠팡 1건 45,000원", "value": "개인", "source": "ASSISTANT", "factType": "업무용여부", "merchant": "쿠팡"},
+    ]
+
+
+def test_질문_답_카드가_한_장이면_그대로_둔다():
+    card = {"kind": "answer", "questionIds": ["q-a"], "value": "개인", "source": "ASSISTANT", "label": "쿠팡", "card": "…"}
+
+    assert tools.merge_answers([card], BATCH) == [card]
+
+
+def test_소명_대기_단건_카드는_같은_가맹점_묶음_카드와_함께_담을_수_있다():
+    t = turn(user="스타벅스는 다 거래처 미팅이고 9월 12일 스타벅스도 업무미팅이었어")
+    t.run("propose_answers", {"answers": [answer("스타벅스", "용도", "업무미팅", "스타벅스는 다 거래처 미팅")]})
+    presumed_ref = next(g["ref"] for g in t.list_questions("스타벅스", "2026-09-12")["groups"] if g["presumed_personal"])
+
+    out = t.run("propose_answer", {"group": presumed_ref, "value": "업무미팅", "basis": "user_said",
+                                   "quote": "9월 12일 스타벅스도 업무미팅이었어"})
+
+    assert out["status"] == "proposed" and len(t.proposals) == 2

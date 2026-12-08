@@ -428,6 +428,7 @@ export const httpApi: Api = {
       grouped: true
     }),
     respond: (body) => post('/question-responses', body),
+    respondBatch: (body) => post('/question-responses/batch', body),
     withdraw: (body) => post('/question-responses/withdraw', body),
     bulkAnswer: (body) => post('/questions/bulk-answer', body),
     suggestions: (batchId) => get('/questions/suggestions', { batchId }),

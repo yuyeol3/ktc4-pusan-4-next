@@ -37,3 +37,32 @@
 - 사실 두 개를 한 줄로 합쳐 기억하는 것(M02)은 고치지 못해 허용했다
 - 특정 날짜 한 건을 가리키는 기억은 질문 채우기에 쓰지 않는다. 적용은 그룹마다 응답 API 를 부른다
 - 질문 화면에 들어올 때마다 기억이 있으면 모델을 한 번 부른다. 대화에서 기억이 바뀌거나 Really 카드를 적용하면(invalidateAll) 다시 부른다
+
+## 01:32 Really 질문 정리해서 묻기와 서버 집계·묶음 응답
+
+- 브랜치: feature/assistant-answer-batch
+- 커밋: e3fd0933..654ad662 (4개)
+- 주요파일: judgment/persistence/QuestionAnswerService.java, judgment/domain/QuestionSummary.java, ai/assistant/tools.py, frontend/src/components/assistant/logic.ts
+
+### 한 일
+
+- BE: `GET /questions/summary`(질문 코드·가맹점·소명 대기별 대기 질문 집계), `POST /questions/bulk-answer`에 `merchants`(1-100개)와 `source=ASSISTANT` 조건 추가, `POST /question-responses/batch`(최대 10,000그룹을 한 트랜잭션에 기록하고 거래마다 한 번씩 재판정, `MEMORY` 근거 복사 지원)
+- AI: `list_questions`의 `by_merchant`를 `/questions/summary`로 전환, `propose_answers` 도구(가맹점 조건 기반 카드 한 장 생성, 소명 대기 제외), 한 답의 질문 답 카드를 `merge_answers`로 한 장으로 합치기, 지시문 16번 추가. 질문 화면 도구는 11개가 됐다
+- FE: `answers` 카드 렌더링과 적용(조건 항목은 `(factType, value)`별로 묶어 `bulk-answer(merchants, source: 'ASSISTANT')`, 단건 합치기 항목은 `respondBatch`), 질문 화면 기억 채우기(`applyMemory`)를 `respondBatch` 한 번으로 전환
+- 문서: `docs/api.md`(3.9 질문 집계, 3.10 묶음 응답, 3.11 `merchants`·`source`), `docs/agent-secretary.md`(3.2 한계 갱신, 3.3 정리해서 묻기, 9장 카드 표)
+
+### 왜 이렇게 했나
+
+- 대화로 여러 가맹점 답을 한 번에 정리할 때 질문 그룹이 1,000개를 넘으면 페이지 조회(100 x 10쪽)와 카드당 100그룹 제한, 그룹별 순차 응답·재판정이 병목이 된다. 집계와 가맹점 조건 풀기를 서버로 옮겨 대규모 업로드에서도 페이지 순회 없이 한 번에 처리한다
+- 기억으로 채우기도 그룹마다 응답 API를 부르던 것을 `/question-responses/batch` 한 번으로 묶어 부분 저장과 반복 재판정을 없앴다
+
+### 확인
+
+- BE: 단위 테스트 및 통합 테스트(`ApiContractIntegrationTest`, `QuestionAnswerIntegrationTest`, `UserMemoryIntegrationTest`) 통과. 가맹점 필터를 빼면 통합 테스트가 실패하는 것을 확인했다
+- AI: pytest 311개, ruff 통과. 실모델 평가(`openai/gpt-6-luna`) `A01-A04` 4/4 통과(중앙값 5.3초)
+- FE: `typecheck`, `lint`, `check:tokens`, `vitest` 414개(7개 스킵), `npm run build`(prerender 포함) 통과
+
+### 남은 것 · 아는 문제
+
+- 새 카드와 기억 채우기 묶음 적용을 pickle 실서버 브라우저에서 직접 확인해야 한다
+- 시연용 데모 파일, 리허설, `docs/decisions.md` 정리가 남아 있다

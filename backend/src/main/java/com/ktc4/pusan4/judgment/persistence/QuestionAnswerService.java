@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * 확인 질문 응답과 부분 재판정 (api.md 3.10), 답 취소 (3.10 답 취소), 일괄 응답 (api.md 3.11).
@@ -136,6 +138,15 @@ public class QuestionAnswerService {
      */
     @Transactional
     public BulkAnswerResult bulkAnswer(UUID userId, UUID batchId, String factType, String value) {
+        return bulkAnswer(userId, batchId, factType, value, null);
+    }
+
+    /**
+     * merchants 가 있으면 그 가맹점(merchantNorm)의 그룹만 답하고 출처를 ASSISTANT 로 남긴다. 사용자가 가맹점을 집어
+     * 말한 답을 비서 카드로 적용하는 경로다(agent-secretary.md 3.3). 범위 밖 그룹은 skippedCount 로 센다.
+     */
+    @Transactional
+    public BulkAnswerResult bulkAnswer(UUID userId, UUID batchId, String factType, String value, Set<String> merchants) {
         // 대상을 읽기 전에 사용자 락을 잡는다. 락 없이 읽으면 그사이 단건 응답이 대상 질문을 취소해 기록할 질문이 사라진다.
         limitSettlement.lockUser(userId);
         if (!batchRepository.existsByIdAndUserId(batchId, userId)) {
@@ -151,7 +162,9 @@ public class QuestionAnswerService {
             .toList());
         List<QuestionGroup> sameType = pending.stream()
             .filter(group -> group.factType().equals(factType))
+            .filter(group -> merchants == null || merchants.contains(group.merchant()))
             .toList();
+        AnswerSource source = merchants == null ? AnswerSource.BULK : AnswerSource.ASSISTANT;
         List<QuestionGroup> targets = sameType.stream().filter(QuestionGroup::bulkAnswerable).toList();
         if (targets.stream().flatMap(group -> group.questions().stream())
             .anyMatch(question -> !question.options().isEmpty() && !question.options().contains(value))) {
@@ -160,7 +173,7 @@ public class QuestionAnswerService {
         }
 
         List<Answered> answered = targets.stream()
-            .map(group -> record(userId, batchId, group.groupKey(), factType, value, AnswerSource.BULK, null))
+            .map(group -> record(userId, batchId, group.groupKey(), factType, value, source, null))
             .toList();
         int rejudged = rejudge(userId, answered);
         // 재판정은 다른 revision 의 대기 질문을 bulk update 로 취소한다(DB 에만 반영). 앞에서 읽은 질문 엔티티가
@@ -175,6 +188,57 @@ public class QuestionAnswerService {
             rejudged,
             PendingTotal.of(queryService.find(userId, batchId, null))
         );
+    }
+
+    /**
+     * 여러 그룹의 답을 한 트랜잭션에 기록하고 영향받는 거래를 한 번씩만 재판정한다 (api.md 3.10 묶음 응답).
+     * 그룹마다 3.10 을 부르면 요청마다 재판정이 돌고 중간에 일부만 저장될 수 있다. 하나라도 맞지 않으면 아무것도 바꾸지 않는다.
+     * 항목마다 3.10 과 같은 검사를 하고, 모두 한 Batch 여야 하며 같은 그룹을 두 번 담을 수 없다.
+     */
+    @Transactional
+    public BatchAnswerResult answerAll(UUID userId, List<BatchAnswer> answers) {
+        if (answers.stream().anyMatch(answer ->
+            answer.source() == AnswerSource.BULK || (answer.source() == AnswerSource.MEMORY) != (answer.evidence() != null))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.");
+        }
+        limitSettlement.lockUser(userId);
+        List<UUID> allIds = answers.stream().flatMap(answer -> answer.questionIds().stream()).toList();
+        Map<UUID, AnswerTarget> found = questionRepository.findAnswerTargets(allIds, userId).stream()
+            .collect(Collectors.toMap(target -> target.question().getId(), target -> target));
+        if (found.size() != new HashSet<>(allIds).size()) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "QUESTION_NOT_FOUND", "질문을 찾을 수 없습니다.");
+        }
+        Set<List<String>> groups = new HashSet<>();
+        Set<UUID> batches = new HashSet<>();
+        List<AnswerTarget> firsts = new ArrayList<>();
+        for (BatchAnswer answer : answers) {
+            List<AnswerTarget> requested = answer.questionIds().stream().map(found::get).toList();
+            validateAnswerable(requested, answer.value());
+            if (answer.source() == AnswerSource.MEMORY
+                && requested.stream().anyMatch(target -> !target.question().isPending())) {
+                throw new ApiException(HttpStatus.CONFLICT, "QUESTION_NOT_ANSWERABLE", "이미 답한 질문은 기억으로 채우지 않습니다.");
+            }
+            AnswerTarget first = requested.getFirst();
+            batches.add(first.batchId());
+            if (!groups.add(List.of(first.question().groupKey(), first.question().factType()))) {
+                throw new ApiException(HttpStatus.CONFLICT, "QUESTION_GROUP_MISMATCH", "같은 질문을 두 번 답할 수 없습니다.");
+            }
+            firsts.add(first);
+        }
+        if (batches.size() > 1) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "QUESTIONS_FROM_DIFFERENT_BATCHES",
+                "서로 다른 업로드의 질문을 함께 답할 수 없습니다.");
+        }
+        List<Answered> answered = new ArrayList<>();
+        for (int i = 0; i < answers.size(); i++) {
+            BatchAnswer answer = answers.get(i);
+            AnswerTarget first = firsts.get(i);
+            answered.add(record(userId, first.batchId(), first.question().groupKey(), first.question().factType(),
+                answer.value(), answer.source(), answer.evidence()));
+        }
+        int rejudged = rejudge(userId, answered);
+        return new BatchAnswerResult(answered.stream().mapToInt(Answered::questionCount).sum(),
+            answered.stream().map(Answered::factId).toList(), rejudged);
     }
 
     /**

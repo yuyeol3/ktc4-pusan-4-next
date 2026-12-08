@@ -135,6 +135,32 @@ class FakeBackend:
                                                                   "merchantCategory", "amount", "installmentMonths")}}]})
         return groups
 
+    def _summary(self) -> list[dict]:
+        """GET /questions/summary 모양. QuestionSummary.java 와 같이 코드, 가맹점, 소명 대기별로 묶어 건수 순으로 준다."""
+        code_of = {(s["groupKey"], s["factType"]): s["code"] for s in self.suggestions}
+        buckets: dict[tuple[str, str, bool], list[dict]] = {}
+        for g in self._groups():
+            code = code_of.get((g["groupKey"], g["factType"]), g["factType"])
+            merchant = g["transactions"][0]["merchantNorm"]
+            awaiting = not g["bulkAnswerable"]
+            buckets.setdefault((code, merchant, awaiting), []).append(g)
+        rows = []
+        for (code, merchant, awaiting), gs in buckets.items():
+            first = gs[0]
+            rows.append({
+                "code": code,
+                "factType": first["factType"],
+                "questionText": first["questionText"],
+                "options": first["options"],
+                "merchant": merchant,
+                "groupCount": len(gs),
+                "questionCount": sum(g["count"] for g in gs),
+                "totalAmount": sum(g["totalAmount"] for g in gs),
+                "awaiting": awaiting,
+            })
+        rows.sort(key=lambda r: (-r["questionCount"], -r["totalAmount"], r["merchant"]))
+        return rows
+
     def _judgment(self, tid: str) -> dict:
         row = self._txn(tid)
         rule, why, cites = DETAILS.get(tid, (None, None, []))
@@ -160,6 +186,8 @@ class FakeBackend:
             return self.progress
         if path == "/questions/suggestions":
             return {"items": self.suggestions}
+        if path == "/questions/summary":
+            return {"items": self._summary()}
         if path == "/questions":
             if p.get("grouped") == "true":
                 return {**page(self._groups(), number, size), "unresolved": unresolved_q}

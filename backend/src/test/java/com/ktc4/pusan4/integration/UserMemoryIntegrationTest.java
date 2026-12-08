@@ -192,6 +192,26 @@ class UserMemoryIntegrationTest {
     }
 
     @Test
+    void a_batch_answer_from_memories_keeps_the_words_of_each_memory_and_refuses_anothers() throws Exception {
+        Upload upload = upload(TestUser.ID);
+        UUID centum = pendingQuestion(upload.judged("카페", "스타벅스 센텀점", "2025-10-08"));
+        UUID ediya = pendingQuestion(upload.judged("카페", "이디야", "2025-10-08"));
+        UUID mine = insertMemory(TestUser.ID, "스타벅스 센텀점은 거래처 미팅용", "스타벅스 센텀점은 거의 거래처 미팅할 때만 가");
+        UUID theirs = insertMemory(otherUser, "남의 기억", "남의 기억이야 이건");
+
+        batchAnswer(centum, mine, ediya, theirs)
+            .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("MEMORY_NOT_FOUND"));
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from user_fact where batch_id = ?", Integer.class, upload.batchId)).isZero();
+
+        batchAnswer(centum, mine, ediya, mine).andExpect(status().isOk()).andExpect(jsonPath("$.answeredCount").value(2));
+
+        assertThat(jdbcTemplate.queryForList(
+            "select distinct evidence from user_fact where batch_id = ? and source = 'MEMORY'", String.class, upload.batchId))
+            .containsExactly("스타벅스 센텀점은 거의 거래처 미팅할 때만 가");
+    }
+
+    @Test
     void a_memory_never_overwrites_an_answer_the_user_already_gave() throws Exception {
         Upload upload = upload(TestUser.ID);
         UUID question = pendingQuestion(upload.judged("카페", "스타벅스 센텀점", "2025-10-08"));
@@ -264,6 +284,12 @@ class UserMemoryIntegrationTest {
         return mockMvc.perform(post("/api/v1/question-responses").contentType(MediaType.APPLICATION_JSON).content("""
             {"questionIds": ["%s"], "answer": {"value": "업무미팅"}, %s}
             """.formatted(question, source)));
+    }
+
+    private ResultActions batchAnswer(UUID first, UUID firstMemory, UUID second, UUID secondMemory) throws Exception {
+        String item = "{\"questionIds\": [\"%s\"], \"answer\": {\"value\": \"업무미팅\"}, \"source\": \"MEMORY\", \"memoryId\": \"%s\"}";
+        return mockMvc.perform(post("/api/v1/question-responses/batch").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\": [" + item.formatted(first, firstMemory) + ", " + item.formatted(second, secondMemory) + "]}"));
     }
 
     private static String reply(String memory) {

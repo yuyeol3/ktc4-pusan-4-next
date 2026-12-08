@@ -421,40 +421,41 @@ export function Questions() {
   /** 넓은 규칙(그 질문 종류 전체)은 사용자가 직접 골라야 들어간다 */
   const memoryChosen = fromMemory.filter((item) => memoryPicked[memorySuggestionKey(item)] ?? !item.broad);
 
-  // 고른 기억의 그룹마다 응답 API 를 부른다. 근거 문장은 서버가 기억에서 옮겨 둔다 (api.md 3.10)
+  // 고른 기억의 모든 그룹을 묶음 응답 API 한 번으로 보낸다. 근거 문장은 서버가 기억에서 옮겨 둔다 (api.md 3.10 묶음 응답)
   const applyMemory = async () => {
     if (locked || memoryChosen.length === 0) return;
+    const targets = memoryChosen.flatMap((item) =>
+      item.groups.map((group) => ({
+        key: `${group.groupKey}|${group.factType}`,
+        questionIds: group.questionIds,
+        value: item.value,
+        memoryId: item.memoryId
+      }))
+    );
+    if (targets.length === 0) return;
     setBusy('memory');
     setError(null);
     setNotice(null);
-    const filled: {key: string;questionIds: string[];}[] = [];
-    let missed = 0;
-    for (const item of memoryChosen) {
-      for (const group of item.groups) {
-        try {
-          await api.questions.respond({
-            questionIds: group.questionIds,
-            answer: { value: item.value },
-            source: 'MEMORY',
-            memoryId: item.memoryId
-          });
-          filled.push({ key: `${group.groupKey}|${group.factType}`, questionIds: group.questionIds });
-        } catch {
-          missed += 1;
-        }
-      }
-    }
-    setBusy(null);
-    const questions = filled.reduce((sum, group) => sum + group.questionIds.length, 0);
-    if (missed > 0) fail(TOP, `${formatNumber(missed)}개 묶음은 저장하지 못했습니다. 그 질문은 그대로 남아 있습니다.`);
-    if (filled.length > 0) {
-      announce(`말씀하신 내용으로 질문 ${formatNumber(questions)}개에 답했습니다.`);
-      setMemoryDone((prev) => new Set([...prev, ...filled.map((group) => group.key)]));
-      setLastFilled(filled);
+    try {
+      const result = await api.questions.respondBatch({
+        items: targets.map(({ questionIds, value, memoryId }) => ({
+          questionIds,
+          answer: { value },
+          source: 'MEMORY',
+          memoryId
+        }))
+      });
+      announce(`말씀하신 내용으로 질문 ${formatNumber(result.answeredCount)}개에 답했습니다.`);
+      setMemoryDone((prev) => new Set([...prev, ...targets.map((target) => target.key)]));
+      setLastFilled(targets.map(({ key, questionIds }) => ({ key, questionIds })));
       dropWithdrawn();
+    } catch (caught) {
+      fail(TOP, errorMessage(caught, '답을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'));
+    } finally {
+      setBusy(null);
+      setSettling(true);
+      reload();
     }
-    setSettling(true);
-    reload();
   };
 
   /** 방금 기억으로 채운 답을 거둔다. 질문은 새 id 로 다시 남은 질문이 된다 */
