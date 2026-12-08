@@ -1,0 +1,29 @@
+# AWS 대신 pickle VM 에 임시로 올리는 배포 구성
+
+- 브랜치: chore/pickle-deploy
+- 커밋: 32667337..946e86fe (3개)
+- 주요파일: deploy/pickle/compose.yaml, deploy/pickle/poll.sh, .github/workflows/pickle-images.yml, docs/deployment-pickle.md
+
+## 한 일
+
+- `deploy/pickle/` 에 VM 한 대(1 vCPU, 2 GiB)용 compose 를 두었다. postgres, redis, backend, ai, Caddy(web) 이고 프론트 빌드(`web-files`)와 AI 작업(`ai-job`)은 `job` 프로필로만 돈다. 서비스마다 메모리 상한을 두고 합을 약 1.6 GiB 로 맞췄다(backend `-Xmx448m`, 판정 run 워커 1개, postgres `shared_buffers=64MB`).
+- `up.sh` 는 DB, backend 를 띄운 뒤 `db/schema.sql`, `db/rag.sql` 을 넣고 ai, 프론트 파일, web 순으로 띄운다.
+- `develop` push 때 `pickle-images.yml` 이 backend, ai, web, postgres 이미지를 GHCR 에 커밋 SHA 태그로 올린다. VM 의 systemd 타이머가 2분마다 `poll.sh` 로 새 커밋을 보고, 이미지 네 개가 다 있으면 받아서 `up.sh` 를 돌린다.
+- `docs/deployment-pickle.md` 에 운영 구성과 다른 점, 로컬 실행, 법령 조문 채우기, VM 최초 준비를 적었다.
+
+## 왜 이렇게 했나
+
+- AWS 운영이 끝나 학교 인프라(pickle)에 발표용으로 임시로 올린다. VM 은 2026-12-28 까지다.
+- VM 으로 들어오는 경로를 열지 않으려고 VM 이 이미지를 가져가는 방식으로 했다(사용자 제안). GitHub Actions 는 VM 에 접속하지 않는다.
+- https 는 pickle 플랫폼 서브도메인이 끝내고 VM 의 HTTP 포트로 넘긴다. 그래서 Caddy 는 인증서 없이 `:80` 만 듣는다.
+- `IMAGE_TAG` 는 env 파일에 두지 않는다. 두면 `poll.sh` 가 내보낸 커밋 태그를 덮는다.
+- 로컬(Docker Desktop)에서 `up.sh` 로 띄워 보고 띄운 직후 메모리 합 약 535 MiB 를 확인했다.
+
+## 남은 것 · 아는 문제
+
+- 법령 조문이 비어 있으면 판정이 실패한다. `LAW_API_OC=test` 가 막혀 IP 를 등록한 OC 가 필요하다(사용자 확인 대기).
+- pickle LLM 키를 아직 발급하지 않았다. 사용자가 발급해 VM 의 `/etc/ktc4/pickle.env` 에 넣는다.
+- repo 가 private 이라 VM 이 clone 과 GHCR 이미지 pull 을 하려면 읽기 전용 토큰이 있거나 repo 와 이미지를 public 으로 해야 한다. 정하지 않았다.
+- fork 에는 Actions 변수가 없어 web 이미지의 카카오 키(`vars.KAKAO_REST_API_KEY`)가 비어 있다. 카카오 로그인을 쓰려면 변수와 리다이렉트 주소를 등록해야 한다.
+- 팀 repo 에서 가져온 워크플로(aws-release, Discord 알림 등)가 fork 에서도 돈다. secret 이 없어 실패만 하고 밖으로 나가는 것은 없다.
+- 백업과 모니터링은 없다.
