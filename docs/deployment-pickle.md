@@ -69,4 +69,10 @@ VM 에서는 `llm.pcl.kr` 의 공인 주소로 https 가 닿지 않고 내부 �
 (`curl -s https://ifconfig.me`)가 등록되어 있어야 한다. 명령의 `--env-file` 은 `/etc/ktc4/pickle.env`,
 `-f` 는 `/opt/ktc4/repo/deploy/pickle/compose.yaml` 로 바꾸고 `IMAGE_TAG=$(cat /opt/ktc4/current-sha)` 를 앞에 붙인다.
 
+주소는 둘이다(2026-12-08 연결). 둘 다 VM 의 8080 을 가리키고 https 는 pickle 이 처리한다.
+
+- `https://pusan4-demo.pusan.dev`: 플랫폼 서브도메인.
+- `https://ktc4-pusan-4.duckdns.org`: 「내 도메인 연결」. DuckDNS 의 A 를 `164.125.249.87`, TXT 를 콘솔이 준 `pv-…` 값으로 바꿨다.
+  DuckDNS 는 TXT 를 하나만 두므로 구글 서치콘솔 인증값(`docs/deployment.md`)은 이때 지워졌다.
+
 카카오 로그인은 pickle 에서 쓰지 않는다. 키를 넘기지 않아 화면은 카카오 버튼을 숨기고 서버는 카카오 로그인에 503 을 준다.
