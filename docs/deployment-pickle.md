@@ -81,4 +81,7 @@ VM 에서는 `llm.pcl.kr` 의 공인 주소로 https 가 닿지 않고 내부 �
 pickle 앞단 nginx 는 1MB 넘는 요청 본문을 413 으로 막는다(2026-12-08 확인, 바꿀 수 없음). 카드내역 업로드는 화면이
 본문을 gzip 으로 보내 피한다. 1만 건이 약 300KB 다(api.md 업로드 절).
 
+가맹점 분류는 pickle 게이트웨이에 `/v1/decisions` 가 없어 자체 서빙 `pickle-general` 에 채팅으로 묶어 묻는다(compose 의 `CLASSIFY_*` 기본값).
+끄려면 `CLASSIFY_ENABLED=false` 로 둔다. 정확도와 지연은 `docs/category_decision_eval.md` 마지막 절.
+
 카카오 로그인은 pickle 에서 쓰지 않는다. 키를 넘기지 않아 화면은 카카오 버튼을 숨기고 서버는 카카오 로그인에 503 을 준다.

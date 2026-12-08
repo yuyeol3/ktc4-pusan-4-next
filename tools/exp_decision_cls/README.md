@@ -12,6 +12,7 @@
 | `run.py` | 평가셋을 두 팔에 보내고 응답을 `data/cache.jsonl` 에 쌓는다 |
 | `score.py` | 캐시만으로 채점한다(모델 호출 0회) |
 | `threshold_grid.py` | NK 판에서 자동 확정 규칙 "예 ≥ k 그리고 1등 신뢰도 ≥ t" 격자와 오답 목록(캐시만 읽는다) |
+| `chat_eval.py` | pickle 자체 서빙 모델에 채팅으로 묶어 묻는 판(`ai/classify/chat.py`)을 평가셋에 돌려 채점한다(캐시 없음) |
 
 ## 준비
 

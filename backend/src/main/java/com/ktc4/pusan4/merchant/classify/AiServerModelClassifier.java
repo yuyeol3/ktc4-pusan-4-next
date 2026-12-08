@@ -76,7 +76,7 @@ class AiServerModelClassifier implements ModelClassifier {
     private record Result(
         String merchantNorm,
         String category,
-        double confidence,
+        Double confidence,
         Double known,
         List<String> suggestions,
         boolean refused

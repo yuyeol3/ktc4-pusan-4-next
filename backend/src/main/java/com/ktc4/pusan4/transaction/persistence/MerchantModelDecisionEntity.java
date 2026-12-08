@@ -26,7 +26,7 @@ class MerchantModelDecisionEntity extends AssignedIdEntity<UUID> {
 
     private String category;
 
-    private double confidence;
+    private Double confidence;
 
     private Double known;
 

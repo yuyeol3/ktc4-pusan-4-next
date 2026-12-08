@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.config import settings
 from assistant import agent
-from classify import decisions
+from classify import chat, decisions
 
 app = FastAPI(title="ktc4-pusan4-ai")
 # 도구가 백엔드 경로에 넣는 값이다. 경로를 벗어나는 문자를 막는다.
@@ -86,5 +86,6 @@ def classify_merchants(req: ClassifyRequest):
     """
     if not settings.classify_api_key or not settings.classify_base_url:
         raise HTTPException(status_code=503, detail="CLASSIFY_UNAVAILABLE")
-    results, timed_out = decisions.classify_all([i.model_dump() for i in req.items])
+    classifier = chat if settings.classify_api == "chat" else decisions
+    results, timed_out = classifier.classify_all([i.model_dump() for i in req.items])
     return {"model": settings.classify_model, "results": results, "timedOut": timed_out}

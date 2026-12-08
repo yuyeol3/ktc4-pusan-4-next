@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     classify_concurrency: int = 16
     classify_call_timeout: float = 4.0
     classify_deadline: float = 8.0
+    # 묻는 방식. decisions 는 위 /v1/decisions, chat 은 /v1/chat/completions 에 가맹점을 묶어 묻는다(classify/chat.py).
+    # pickle 게이트웨이에는 /v1/decisions 가 없어 chat 을 쓴다.
+    classify_api: str = "decisions"
+    classify_batch_size: int = 25
     # 비서 도구가 사용자 토큰으로 부르는 백엔드 공개 API.
     backend_base_url: str = "http://localhost:8080/api/v1"
     embedding_api_key: str | None = None

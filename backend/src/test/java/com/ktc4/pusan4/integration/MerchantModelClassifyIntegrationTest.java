@@ -111,6 +111,23 @@ class MerchantModelClassifyIntegrationTest {
     }
 
     @Test
+    void chat_answer_without_probabilities_keeps_suggestions_and_stores_null_confidence() throws Exception {
+        // pickle 의 채팅 방식 분류(ai/classify/chat.py)는 확률을 주지 않는다
+        AI_RESULT.set("""
+            {"category": "카페", "confidence": null, "known": null, "suggestions": ["카페", "음식점"], "refused": false}""");
+
+        String batchId = upload(unique(), body(tx("성진이네 본점", "JUDGEABLE")));
+
+        mockMvc.perform(get("/api/v1/classification-reviews").param("batchId", batchId).param("grouped", "true"))
+            .andExpect(jsonPath("$.items[0].suggestedCategories").value(contains("카페", "음식점")));
+        assertThat(jdbcTemplate.queryForMap("""
+            select d.confidence, d.known from merchant_model_decision d
+            join transaction t on t.id = d.transaction_id where t.batch_id = ?::uuid""", batchId))
+            .containsEntry("confidence", null)
+            .containsEntry("known", null);
+    }
+
+    @Test
     void sure_answer_is_not_confirmed_and_not_written_to_the_dictionary() throws Exception {
         AI_RESULT.set(SURE);
 
