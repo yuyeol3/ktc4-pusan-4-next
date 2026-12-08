@@ -42,3 +42,10 @@
 - pickle compose, env 예시, 이미지 워크플로에서 카카오 키 설정을 뺐다. 코드는 그대로다. 키가 비면 화면은 카카오 버튼을 숨기고(`kakaoAvailable`) 서버는 503 `KAKAO_LOGIN_UNAVAILABLE` 을 주도록 이미 되어 있다.
 - 왜: 사용자 결정("카카오 로그인은 걍 빼죠"). pickle 서브도메인용 카카오 앱 설정을 하지 않는다.
 - repo 를 public 으로 바꿨다(사용자 결정). VM 이 토큰 없이 clone 하고 GHCR 이미지를 받기 위해서다. 바꾸기 전에 팀 repo 이후 변경에 secret 이 없는지 확인했다(`pickle.env` 는 gitignore).
+
+## 14:00 pickle 에서 가맹점 분류 켜기, 법령과 LLM 키 확인
+
+- 브랜치: chore/pickle-classify-on, 커밋 4f24033d
+- `pickle.env.example` 의 `CLASSIFY_ENABLED` 를 true 로 했다. 비어 있으면 backend 기본값(false)이라 LLM 분류가 꺼진다. 예시 주석의 "비서와 분류만 켠다"와 값이 어긋나 있었다.
+- 사용자가 로컬 `pickle.env` 에 넣은 법령 OC 로 `law_sync` 가 돌았다(현행 4,944행, 2024-01-01 이후 지난 시행판 6,404행). pickle LLM 키로 비서, 분류 설정 각각 짧은 요청이 응답했다(`openai/gpt-6-luna`).
+- VM 의 DB 는 따로라 VM 에서도 `law_sync` 를 돌려야 한다. OC 에 VM 의 IP 도 등록되어 있어야 한다.
