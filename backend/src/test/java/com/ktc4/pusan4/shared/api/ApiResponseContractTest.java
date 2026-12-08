@@ -40,6 +40,8 @@ import com.ktc4.pusan4.judgment.persistence.QuestionSuggestionService;
 import com.ktc4.pusan4.judgment.persistence.RuleCandidateReviewService;
 import com.ktc4.pusan4.handoff.domain.HandoffNote;
 import com.ktc4.pusan4.handoff.persistence.HandoffNoteService;
+import com.ktc4.pusan4.memory.persistence.UserMemoryService;
+import com.ktc4.pusan4.assistant.MemorySuggestionService;
 import com.ktc4.pusan4.judgment.persistence.StatuteService;
 import com.ktc4.pusan4.merchant.api.ClassificationReviewStatus;
 import com.ktc4.pusan4.progress.domain.NextStep;
@@ -163,6 +165,12 @@ class ApiResponseContractTest {
     private HandoffNoteService handoffNoteService;
 
     @MockitoBean
+    private UserMemoryService userMemoryService;
+
+    @MockitoBean
+    private MemorySuggestionService memorySuggestionService;
+
+    @MockitoBean
     private StatuteService statuteService;
 
     @MockitoBean
@@ -251,13 +259,13 @@ class ApiResponseContractTest {
         given(questionQueryService.groupPage(any(), any(), any(), any(), anyInt(), anyInt()))
             .willReturn(new PageImpl<>(QuestionGroup.group(List.of(question))));
         given(assistantRelayService.chat(any(), any(), any()))
-            .willReturn(new ChatResponse("판정 근거를 확인했습니다.", List.of(), "trace-1"));
+            .willReturn(new ChatResponse("판정 근거를 확인했습니다.", List.of(), "trace-1", List.of()));
         given(progressService.progress(any(), any())).willReturn(new ProgressService.Progress(
             new ProgressService.Batch(UUID.fromString(ID), "국민",
                 LocalDate.parse("2026-09-01"), LocalDate.parse("2026-09-30"), 18),
             context, new PendingTotal(2, 97_000), null,
             new PendingTotal(9, 1_038_100), 2, NextStep.QUESTIONS));
-        given(questionAnswerService.answer(any(), any(), any(), any()))
+        given(questionAnswerService.answer(any(), any(), any(), any(), any()))
             .willReturn(new QuestionAnswerResult(1, UUID.fromString(ID), 1));
         given(questionAnswerService.withdraw(any(), any())).willReturn(new QuestionWithdrawResult(1, 1));
         given(questionAnswerService.bulkAnswer(any(), any(), any(), any()))
@@ -339,6 +347,9 @@ class ApiResponseContractTest {
             Arguments.of("POST", "/api/v1/handoff-notes", """
                 {"text": "휴대폰 요금의 업무 비중은?", "transactionIds": ["%s"]}
                 """.formatted(ID), 201),
+            Arguments.of("GET", "/api/v1/users/me/memories", null, 200),
+            Arguments.of("DELETE", "/api/v1/users/me/memories/" + ID, null, 204),
+            Arguments.of("GET", "/api/v1/questions/memory-suggestions?batchId=" + ID, null, 200),
             Arguments.of("GET", "/api/v1/judgments/" + ID, null, 200),
             Arguments.of("POST", "/api/v1/judgments/" + ID + "/override", """
                 {"toVerdict": "UNAVAILABLE", "reason": "개인적으로 사용한 비용입니다."}

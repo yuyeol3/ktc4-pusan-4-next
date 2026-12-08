@@ -43,6 +43,12 @@ public class UserFactPersistenceService {
 
     @Transactional
     public UUID save(UUID userId, UUID batchId, UserFact fact, AnswerSource source) {
+        return save(userId, batchId, fact, source, null);
+    }
+
+    /** evidence 는 source 가 MEMORY 일 때만 있다(V24 CHECK). */
+    @Transactional
+    public UUID save(UUID userId, UUID batchId, UserFact fact, AnswerSource source, String evidence) {
         UUID factId = uuidGenerator.generate();
         userFactRepository.save(new UserFactEntity(
             factId,
@@ -50,7 +56,8 @@ public class UserFactPersistenceService {
             batchId,
             fact,
             nextVersion(userId, batchId, fact.scopeKey(), fact.factType()),
-            source
+            source,
+            evidence
         ));
         return factId;
     }

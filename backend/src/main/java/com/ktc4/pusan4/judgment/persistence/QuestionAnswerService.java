@@ -67,17 +67,31 @@ public class QuestionAnswerService {
      */
     @Transactional
     public QuestionAnswerResult answer(UUID userId, List<UUID> questionIds, String value, AnswerSource source) {
+        return answer(userId, questionIds, value, source, null);
+    }
+
+    /** evidence 는 source 가 MEMORY 일 때 근거로 쓴 사용자의 말이다. 호출하는 쪽이 사용자의 기억에서 읽어 넘긴다. */
+    @Transactional
+    public QuestionAnswerResult answer(
+        UUID userId, List<UUID> questionIds, String value, AnswerSource source, String evidence
+    ) {
         // 일괄 응답 출처는 시스템만 쓴다. 지난번 답 불러오기가 약한 근거로 다루는 값이라 사용자가 붙이지 못하게 한다.
-        if (source == AnswerSource.BULK) {
+        // 기억 근거는 근거 문장과 함께여야 하고, 다른 출처는 근거 문장을 붙이지 못한다.
+        if (source == AnswerSource.BULK || (source == AnswerSource.MEMORY) != (evidence != null)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.");
         }
         // 검증 전에 사용자 락을 잡는다. 락 없이 검증하면 그사이 답 취소가 이 질문을 취소해도 옛 id 로 답이 들어간다
         limitSettlement.lockUser(userId);
         List<AnswerTarget> requested = findRequested(userId, questionIds);
         validateAnswerable(requested, value);
+        // 기억으로 채우기는 대기 질문만 채운다. 화면이 읽어 둔 제안이 낡아 사용자가 고른 답을 덮지 않게 한다
+        if (source == AnswerSource.MEMORY
+            && requested.stream().anyMatch(target -> !target.question().isPending())) {
+            throw new ApiException(HttpStatus.CONFLICT, "QUESTION_NOT_ANSWERABLE", "이미 답한 질문은 기억으로 채우지 않습니다.");
+        }
         AnswerTarget first = requested.getFirst();
         Answered answered = record(userId, first.batchId(), first.question().groupKey(),
-            first.question().factType(), value, source);
+            first.question().factType(), value, source, evidence);
         int rejudged = rejudge(userId, List.of(answered));
         return new QuestionAnswerResult(answered.questionCount(), answered.factId(), rejudged);
     }
@@ -146,7 +160,7 @@ public class QuestionAnswerService {
         }
 
         List<Answered> answered = targets.stream()
-            .map(group -> record(userId, batchId, group.groupKey(), factType, value, AnswerSource.BULK))
+            .map(group -> record(userId, batchId, group.groupKey(), factType, value, AnswerSource.BULK, null))
             .toList();
         int rejudged = rejudge(userId, answered);
         // 재판정은 다른 revision 의 대기 질문을 bulk update 로 취소한다(DB 에만 반영). 앞에서 읽은 질문 엔티티가
@@ -167,11 +181,12 @@ public class QuestionAnswerService {
      * 2. UserFact 새 version → 3. 같은 Batch·groupKey·factType 질문을 모두 이 답으로. 재판정할 거래를 모아 돌려준다.
      */
     private Answered record(
-        UUID userId, UUID batchId, String groupKey, String factType, String value, AnswerSource source
+        UUID userId, UUID batchId, String groupKey, String factType, String value, AnswerSource source,
+        String evidence
     ) {
         // 사용자 락을 잡는다. 재판정이 잡는 거래 락보다 먼저여야 한다(UserFactPersistenceService.nextVersion).
         UUID factId = userFactService.save(userId, batchId,
-            new UserFact(groupKey, factType, Map.of("value", value)), source);
+            new UserFact(groupKey, factType, Map.of("value", value)), source, evidence);
 
         List<AnswerTarget> siblings = questionRepository.findSiblings(batchId, groupKey, factType);
         OffsetDateTime now = OffsetDateTime.now(clock);
