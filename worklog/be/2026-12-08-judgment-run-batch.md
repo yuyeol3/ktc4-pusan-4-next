@@ -77,3 +77,10 @@
 - 크기: 실제 모양의 1만 행 본문 2.24MB 가 gzip 304KB(7.5배). 1MB 안에 약 3만 3천 건이 들어간다.
 - 쪼개 올리기(여러 요청으로 나눠 서버가 합치기)는 API 와 멱등 처리가 바뀌어 쓰지 않았다. 포트포워딩으로 nginx 를 건너는 것은 https 를 따로 해야 해서 쓰지 않았다.
 - 확인: 백엔드 check(단위 464, 통합 333). 새 테스트는 gzip 업로드 201, 깨진 gzip 400, 50MB 초과에서 읽기 실패(상한 검사를 빼면 실패함). FE vitest 399, typecheck, eslint. 실제 pickle 에서 1만 건 업로드는 배포 뒤 사용자 확인이 필요하다.
+
+## 22:15 postgres 이미지 빌드에 ICU 헤더 추가
+
+- 브랜치: fix/pg-bigm-icu, 커밋 e0c4af6e
+- #19 머지 뒤 pickle images 의 postgres 빌드가 pg_bigm 컴파일에서 `unicode/ucol.h: No such file or directory` 로 실패했다. 매트릭스가 fail-fast 라 web 빌드도 취소됐다. Dockerfile 은 초기 설정 뒤 바뀌지 않았으니 베이스 이미지(`pgvector/pgvector:pg17`)의 서버 헤더가 ICU 를 요구하게 바뀐 것으로 본다. apt 설치에 `libicu-dev` 를 더했다.
+- VM 은 한 커밋의 이미지 네 개가 다 있어야 배포해서 #19 로는 다시 뜨지 않았다(이전 버전 유지).
+- 확인: 이 브랜치에서 워크플로를 수동으로 돌려 네 이미지 빌드를 본다.
