@@ -457,7 +457,17 @@ function Message({ entry }: {entry: ChatEntry;}) {
         return (
           <div key={item.key} className="w-full rounded-2xl border border-line bg-canvas p-3.5" {...highlight(proposalRefs(item.proposal))}>
             <Badge>{PROPOSAL_LABEL[item.proposal.kind]}</Badge>
+            {item.proposal.kind === 'answers' ?
+            <ul className="mt-2 space-y-1 text-small font-normal text-ink">
+                {item.proposal.items.map((answer) =>
+              <li key={answer.label + answer.value} className="flex justify-between gap-3">
+                    <span>{answer.label}</span>
+                    <span className="shrink-0 font-bold">{answerLabel(answer.value)}</span>
+                  </li>
+              )}
+              </ul> :
             <p className="mt-2 text-small font-normal text-ink">{item.proposal.card}</p>
+            }
             {blocked ?
             <p className="mt-2 text-caption text-ink2">{blocked}</p> :
 

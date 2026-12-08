@@ -80,6 +80,10 @@ export function proposalRefs(proposal: AssistantProposal): string[] {
   switch (proposal.kind) {
     case 'answer':
       return proposal.questionIds.map((id) => `q:${id}`);
+    case 'answers':
+      return [...new Set(proposal.items.flatMap((item) =>
+        item.groups ? item.groups.flat().map((id) => `q:${id}`) : [`ft:${item.factType}`]
+      ))];
     case 'bulk_answer':
       return [`ft:${proposal.factType}`];
     case 'classification':

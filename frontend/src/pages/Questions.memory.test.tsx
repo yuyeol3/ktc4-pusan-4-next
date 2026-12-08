@@ -15,6 +15,7 @@ const { api, session } = vi.hoisted(() => ({
       suggestions: vi.fn(),
       memorySuggestions: vi.fn(),
       respond: vi.fn(),
+      respondBatch: vi.fn(),
       withdraw: vi.fn()
     }
   },
@@ -94,6 +95,7 @@ beforeEach(() => {
   api.questions.suggestions.mockResolvedValue({ items: [] });
   api.questions.memorySuggestions.mockResolvedValue([SPECIFIC, BROAD]);
   api.questions.respond.mockResolvedValue({ answeredCount: 1, factId: 'f', rejudgedTransactionCount: 1 });
+  api.questions.respondBatch.mockResolvedValue({ answeredCount: 2, factIds: ['f1', 'f2'], rejudgedTransactionCount: 2 });
   api.questions.withdraw.mockResolvedValue({ withdrawnCount: 1, rejudgedTransactionCount: 1 });
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -117,15 +119,17 @@ describe('기억으로 채울 수 있는 답', () => {
     expect(button(/개 적용/).textContent).toBe('1개 적용');
   });
 
-  it('고른 기억의 그룹마다 기억 출처로 답하고, 되돌리면 그 답을 거둔다', async () => {
+  it('고른 기억의 그룹을 묶음 응답 한 번으로 답하고, 되돌리면 그 답을 거둔다', async () => {
     await mount();
 
     await click(button(/개 적용/));
 
-    expect(api.questions.respond.mock.calls.map(([body]) => body)).toEqual([
-    { questionIds: ['q-tx:1'], answer: { value: '업무미팅' }, source: 'MEMORY', memoryId: 'mem-1' },
-    { questionIds: ['q-tx:2'], answer: { value: '업무미팅' }, source: 'MEMORY', memoryId: 'mem-1' }]
-    );
+    expect(api.questions.respondBatch).toHaveBeenCalledWith({
+      items: [
+        { questionIds: ['q-tx:1'], answer: { value: '업무미팅' }, source: 'MEMORY', memoryId: 'mem-1' },
+        { questionIds: ['q-tx:2'], answer: { value: '업무미팅' }, source: 'MEMORY', memoryId: 'mem-1' }
+      ]
+    });
     expect(container.textContent).toContain('말씀하신 내용으로 질문 2개에 답했습니다.');
     // 채운 제안은 목록에서 빠지고 넓은 규칙만 남는다
     expect(box('mem-1|CAFE_PURPOSE')).toBeNull();

@@ -1,11 +1,13 @@
 import { ApiRequestError } from '../../api';
 import type { Api } from '../../api';
 import type {
+  AnswerItem,
   AssistantMessage,
   AssistantProposal,
   NextStep,
   Progress,
   QuestionGroup,
+  QuestionResponseRequest,
   QuestionSuggestion } from
 '../../types/domain';
 import { formatNumber, ro } from '../../utils/format';
@@ -50,6 +52,7 @@ Object.prototype.hasOwnProperty.call(ASSISTANT_ROUTES, route) ? ASSISTANT_ROUTES
 
 export const PROPOSAL_LABEL: Record<AssistantProposal['kind'], string> = {
   answer: '질문 답',
+  answers: '질문 답 묶음',
   bulk_answer: '한 번에 답하기',
   classification: '가맹점 분류',
   override: '판정 수정',
@@ -84,6 +87,8 @@ proposal.kind === 'override' && proposal.toVerdict === 'NEEDS_REVIEW' ?
 '확인 필요로는 바꿀 수 없어 적용하지 않습니다. 결과 화면에서 가능이나 불가 중에 골라 주세요.' :
 proposal.kind === 'navigation' && routeName(proposal.route) === undefined ?
 '이동할 수 없는 화면입니다.' :
+proposal.kind === 'answers' && proposal.items.some((item) => !item.groups) && !proposal.batchId ?
+'업로드 정보가 없어 적용할 수 없습니다. 질문 화면에서 직접 확인해 주세요.' :
 null;
 
 /**
@@ -106,6 +111,8 @@ idempotencyKey: string)
         });
         return `답을 저장하고 거래 ${formatNumber(result.rejudgedTransactionCount)}건을 다시 판정했습니다.`;
       }
+    case 'answers':
+      return applyAnswers(api, proposal.batchId ?? null, proposal.items);
     case 'bulk_answer':{
         const result = await api.questions.bulkAnswer({
           batchId: proposal.batchId,
@@ -136,6 +143,64 @@ idempotencyKey: string)
       await api.handoffNotes.create({ text: proposal.text, transactionIds: proposal.transactionIds });
       return '세무사 질문에 넣었습니다. 요약 화면의 넘길 문장에 들어갑니다.';
   }
+}
+
+/** api.md 3.11 merchants 상한 */
+const MERCHANTS_PER_CALL = 100;
+
+/**
+ * 가맹점 조건 항목은 같은 (factType, value)끼리 묶어 bulk-answer(merchants)로, 그룹 항목은 한 번에
+ * question-responses/batch 로 보낸다. 묶음이 여럿일 때 일부가 실패해도 나머지는 답하고 못 한 묶음을 알린다.
+ * 전부 실패해야 실패로 본다
+ */
+async function applyAnswers(api: Api, batchId: string | null, items: AnswerItem[]): Promise<string> {
+  const byCondition = new Map<string, { factType: string; value: string; merchants: string[] }>();
+  const byGroups: QuestionResponseRequest[] = [];
+  for (const item of items) {
+    if (item.groups) {
+      for (const questionIds of item.groups) {
+        byGroups.push({ questionIds, answer: { value: item.value }, source: item.source });
+      }
+    } else {
+      const key = `${item.factType}\0${item.value}`;
+      const slot = byCondition.get(key) ?? { factType: item.factType, value: item.value, merchants: [] };
+      slot.merchants.push(item.merchant);
+      byCondition.set(key, slot);
+    }
+  }
+  const tasks: (() => Promise<{ answeredCount: number; rejudgedTransactionCount: number }>)[] = [];
+  if (batchId) {
+    for (const { factType, value, merchants } of byCondition.values()) {
+      for (let i = 0; i < merchants.length; i += MERCHANTS_PER_CALL) {
+        const chunk = merchants.slice(i, i + MERCHANTS_PER_CALL);
+        tasks.push(() =>
+          api.questions.bulkAnswer({ batchId, factType, answer: { value }, merchants: chunk, source: 'ASSISTANT' })
+        );
+      }
+    }
+  }
+  if (byGroups.length > 0) {
+    tasks.push(() => api.questions.respondBatch({ items: byGroups }));
+  }
+  let succeeded = 0;
+  let answered = 0;
+  let rejudged = 0;
+  let firstError: unknown;
+  for (const run of tasks) {
+    try {
+      const result = await run();
+      succeeded += 1;
+      answered += result.answeredCount;
+      rejudged += result.rejudgedTransactionCount;
+    } catch (caught) {
+      firstError ??= caught;
+    }
+  }
+  if (succeeded === 0) throw firstError;
+  const done = `질문 ${formatNumber(answered)}개에 답하고 거래 ${formatNumber(rejudged)}건을 다시 판정했습니다.`;
+  return succeeded === tasks.length ?
+  done :
+  `${done} ${formatNumber(tasks.length - succeeded)}개 묶음은 그사이 바뀌어 답하지 못했습니다. 질문 화면에서 확인해 주세요.`;
 }
 
 /**

@@ -12,7 +12,7 @@ const { api, invalidateAll, session } = vi.hoisted(() => ({
   api: {
     assistant: { chat: vi.fn() },
     memories: { list: vi.fn(), remove: vi.fn() },
-    questions: { list: vi.fn() }
+    questions: { list: vi.fn(), respond: vi.fn(), respondBatch: vi.fn(), bulkAnswer: vi.fn() }
   },
   invalidateAll: vi.fn(),
   session: { status: 'signedIn', batchId: 'batch-1', batchStatus: 'ready', setBatchId: vi.fn(), reloadBatch: vi.fn() }
@@ -119,5 +119,32 @@ describe('Really 의 기억', () => {
     expect(container.textContent).toContain('기억하고 있는 사실 1개입니다.');
     expect(container.textContent).toContain('코레일은 전부 강의 출장');
     expect(button('지우기')).toBeDefined();
+  });
+});
+
+// 기억과 같은 대화 흐름에서 나온다. 패널 준비가 같아 여기서 본다 (agent-secretary.md 3.3)
+describe('Really 의 질문 답 묶음', () => {
+  it('가맹점마다 답을 한 줄씩 보이고, [적용] 한 번에 묶음으로 답한다', async () => {
+    api.assistant.chat.mockResolvedValue({
+      answer: '말씀하신 두 가맹점의 답을 카드 한 장으로 만들었습니다.',
+      proposals: [{ kind: 'answers', batchId: 'batch-1', card: '질문 답변', items: [
+        { label: '스타벅스 2건 9,800원', value: '업무미팅', source: 'ASSISTANT', factType: '용도', merchant: '스타벅스' },
+        { label: '쿠팡 1건 45,000원', value: '개인', source: 'ASSISTANT', factType: '업무용여부', merchant: '쿠팡' }] }],
+      traceId: 't'
+    });
+    api.questions.bulkAnswer
+      .mockResolvedValueOnce({ answeredCount: 2, rejudgedTransactionCount: 2 })
+      .mockResolvedValueOnce({ answeredCount: 1, rejudgedTransactionCount: 1 });
+    await mount();
+
+    await say('스타벅스는 거래처 미팅이고 쿠팡은 개인이야');
+
+    const rows = [...container.querySelectorAll('li')].map((li) => li.textContent);
+    expect(rows).toEqual(['스타벅스 2건 9,800원거래처 접대', '쿠팡 1건 45,000원개인 용도']);
+
+    await click(button('적용'));
+
+    expect(api.questions.bulkAnswer).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('질문 3개에 답하고 거래 3건을 다시 판정했습니다.');
   });
 });

@@ -1476,6 +1476,54 @@ const mockGroups: Api = {
         rejudgedTransactionCount: rejudged.length
       });
     },
+    respondBatch: ({ items }) => {
+      if (items.length === 0)
+      return Promise.reject(new ApiRequestError(400, 'VALIDATION_ERROR', '질문과 답을 모두 보내야 합니다.'));
+      const groups = liveGroups();
+      const resolved: { group: LiveGroup; value: string }[] = [];
+      const seenKeys = new Set<string>();
+      const batches = new Set<string>();
+      for (const { questionIds, answer, source } of items) {
+        if (questionIds.length === 0 || !answer?.value)
+        return Promise.reject(new ApiRequestError(400, 'VALIDATION_ERROR', '질문과 답을 모두 보내야 합니다.'));
+        const owners = questionIds.map((id) => groups.find((g) => g.pairs.some((p) => p.questionId === id)));
+        const group = owners[0];
+        if (!group || owners.some((g) => g === undefined))
+        return notFound('QUESTION_NOT_FOUND', '질문을 찾을 수 없습니다.');
+        if (owners.some((g) => g !== group))
+        return Promise.reject(new ApiRequestError(409, 'QUESTION_GROUP_MISMATCH', '서로 다른 질문을 함께 답할 수 없습니다.'));
+        if (!group.seed.options.includes(answer.value))
+        return Promise.reject(new ApiRequestError(422, 'INVALID_ANSWER_VALUE', '선택지에 없는 값입니다.'));
+        if (source === 'MEMORY' && store.answers.has(group.seed.groupKey))
+        return Promise.reject(new ApiRequestError(409, 'QUESTION_NOT_ANSWERABLE', '이미 답한 질문은 기억으로 채우지 않습니다.'));
+        const key = `${group.seed.groupKey}|${group.seed.factType}`;
+        if (seenKeys.has(key))
+        return Promise.reject(new ApiRequestError(409, 'QUESTION_GROUP_MISMATCH', '같은 질문을 두 번 답할 수 없습니다.'));
+        seenKeys.add(key);
+        group.pairs.forEach((p) => batches.add(p.transaction.batchId));
+        resolved.push({ group, value: answer.value });
+      }
+      if (batches.size > 1)
+      return Promise.reject(
+        new ApiRequestError(422, 'QUESTIONS_FROM_DIFFERENT_BATCHES', '서로 다른 업로드의 질문은 함께 답할 수 없습니다.')
+      );
+      const rejudged = new Set<string>();
+      let answeredCount = 0;
+      const factIds: string[] = [];
+      for (const { group, value } of resolved) {
+        const { groupKey } = group.seed;
+        store.factVersions.set(groupKey, (store.factVersions.get(groupKey) ?? 0) + 1);
+        store.answers.set(groupKey, { value, at: now() });
+        answeredCount += group.pairs.length;
+        factIds.push(factIdOf(groupKey));
+        group.pairs.forEach(({ transaction: t }) => {
+          if (rejudged.has(t.id) || !isJudgeable(t) || !automaticOf(t.id)) return;
+          rejudge(t.id, groupKey, value);
+          rejudged.add(t.id);
+        });
+      }
+      return delay({ answeredCount, factIds, rejudgedTransactionCount: rejudged.size });
+    },
     withdraw: ({ questionIds }) => {
       if (questionIds.length === 0)
       return Promise.reject(new ApiRequestError(400, 'VALIDATION_ERROR', '거둘 질문을 보내야 합니다.'));
@@ -1512,7 +1560,9 @@ const mockGroups: Api = {
     suggestions: (batchId) => delay({ items: suggestionsIn(batchId) }),
     // 목업에는 모델이 없어 기억으로 채울 답을 만들지 않는다
     memorySuggestions: () => delay([]),
-    bulkAnswer: ({ batchId, factType, answer }) => {
+    bulkAnswer: ({ batchId, factType, answer, merchants, source }) => {
+      if ((merchants !== undefined) !== (source === 'ASSISTANT') || (source !== undefined && source !== 'ASSISTANT'))
+      return Promise.reject(new ApiRequestError(400, 'VALIDATION_ERROR', '요청 값이 올바르지 않습니다.'));
       // 이 배치의 PENDING 중 factType 이 같은 질문만 한 번에 닫는다. 새 Run 은 만들지 않는다 (3.11)
       if (!store.batches.some((b) => b.id === batchId))
       return notFound('BATCH_NOT_FOUND', '업로드를 찾을 수 없습니다.');
@@ -1522,7 +1572,9 @@ const mockGroups: Api = {
       // 소명 대기(불가인데 질문이 남음)는 일괄 응답 대상에서 뺀다. 휴일 카드도 같은 「용도」를 써서
       // 한 번에 답하면 주말 불가 추정이 전부 풀린다 (rule-card-fields.md)
       const presumed = (g: LiveGroup) => g.pairs.some((p) => isPresumed(p.transaction.id));
-      const sameType = pending.filter((g) => g.seed.factType === factType);
+      const sameType = pending.filter(
+        (g) => g.seed.factType === factType && (!merchants || merchants.includes(g.pairs[0].transaction.merchantNorm))
+      );
       const targets = sameType.filter((g) => !presumed(g));
       const excluded = sameType.filter(presumed);
       // 하나라도 허용하지 않으면 아무것도 바꾸지 않는다. 제외 대상은 이 검사에 넣지 않는다
@@ -1545,8 +1597,8 @@ const mockGroups: Api = {
       });
       return delay({
         answeredCount: questionCount(targets),
-        // 요청 당시 PENDING 중 factType 이 달라 건너뛴 수와, 같지만 소명 대기라 건너뛴 수 (3.11)
-        skippedCount: questionCount(pending.filter((g) => g.seed.factType !== factType)),
+        // 요청 당시 PENDING 중 범위 밖이라 건너뛴 수와, 같지만 소명 대기라 건너뛴 수 (3.11)
+        skippedCount: questionCount(pending) - questionCount(sameType),
         excludedCount: questionCount(excluded),
         factIds: targets.map((g) => factIdOf(g.seed.groupKey)),
         rejudgedTransactionCount: rejudged.size,
