@@ -68,3 +68,12 @@
 - 같이 고친 버그: #3 의 한글 금액 정규식이 숫자끼리 이어 붙는 갈래를 허용해 긴 숫자(30자리)에서 끝나지 않았다(ReDoS). 숫자 뒤에는 단위가 오게 바꾸고 5,000자리 시간 테스트를 더했다. 대화 기록 테스트("0"x2000)가 멈춰서 찾았다.
 - pickle 분류를 다시 껐다(`CLASSIFY_ENABLED=false`). pickle 게이트웨이에 `/v1/decisions` 가 없다(404 unknown_endpoint). #6 은 이걸 확인하지 않고 켰다. 자체 서빙 모델(`pickle-general`)로 채팅 방식 분류를 만드는 것은 배포 확인 뒤에 한다(사용자 제안).
 - 확인: AI 테스트 257, ruff, 백엔드 check(단위 463, 통합 331). 새 한도 테스트는 한도 확인을 빼면 실패한다.
+
+## 18:40 큰 업로드 본문 gzip (pickle nginx 1MB 한도)
+
+- 브랜치: feature/gzip-upload-body, 커밋 3f339e3f
+- 사용자가 pickle 에 1만 건을 올리자 413 이 났다. 크기를 바꿔 보내 보니 0.5MB 는 VM 까지 와서 401, 1MB 부터 `nginx/1.30.8` 의 413 이다. backend, Caddy 로그에 요청이 없었다. pickle 앞단 nginx 의 기본 한도(1m)로 보이고, 관리자에게 바꿔 달라고 하는 건 어렵다고 사용자가 판단했다.
+- 업로드는 파일이 아니라 화면이 읽은 행을 JSON 으로 보낸다(multipart 한도와 무관). 화면이 본문 256KB 이상이면 `CompressionStream('gzip')` 으로 압축해 `Content-Encoding: gzip` 을 붙이고, 백엔드 `GzipRequestFilter` 가 풀어 넘긴다. 풀린 크기는 50MB 까지 읽고 넘거나 gzip 이 아니면 400.
+- 크기: 실제 모양의 1만 행 본문 2.24MB 가 gzip 304KB(7.5배). 1MB 안에 약 3만 3천 건이 들어간다.
+- 쪼개 올리기(여러 요청으로 나눠 서버가 합치기)는 API 와 멱등 처리가 바뀌어 쓰지 않았다. 포트포워딩으로 nginx 를 건너는 것은 https 를 따로 해야 해서 쓰지 않았다.
+- 확인: 백엔드 check(단위 464, 통합 333). 새 테스트는 gzip 업로드 201, 깨진 gzip 400, 50MB 초과에서 읽기 실패(상한 검사를 빼면 실패함). FE vitest 399, typecheck, eslint. 실제 pickle 에서 1만 건 업로드는 배포 뒤 사용자 확인이 필요하다.
