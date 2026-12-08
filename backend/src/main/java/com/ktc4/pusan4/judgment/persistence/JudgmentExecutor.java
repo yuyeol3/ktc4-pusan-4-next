@@ -75,6 +75,30 @@ public class JudgmentExecutor {
     UUID judge(UUID transactionId, BusinessContext context, JudgmentOrigin origin, JudgmentReferences references) {
         TransactionRecordEntity transaction = transactionRepository.findById(transactionId)
             .orElseThrow(NoResultException::new);
+        UUID judgmentId = judgmentService.save(command(transaction, context, origin, references), references.statuteVersions());
+        questionRepository.cancelPendingOfOtherRevisions(transactionId, judgmentId);
+        return judgmentId;
+    }
+
+    /**
+     * run 이 한 묶음을 판정한다. 건마다 judge 를 부른 것과 같은 판정을 저장하되, 거래 조회와 잠금, 저장 쿼리를 묶음에 한 번씩 보낸다.
+     * 건마다 부르면 판정 하나에 DB 왕복이 일곱 번 생겨, 1만 건이면 계산(약 0.05초)보다 왕복이 수백 배 오래 걸렸다.
+     */
+    @Transactional
+    void judgeAll(List<UUID> transactionIds, BusinessContext context, JudgmentOrigin origin, JudgmentReferences references) {
+        List<TransactionRecordEntity> transactions = transactionRepository.findAllByIdForUpdate(transactionIds);
+        if (transactions.size() != transactionIds.size()) {
+            throw new NoResultException("Some transactions do not exist");
+        }
+        judgmentService.saveAll(
+            transactions.stream().map(transaction -> command(transaction, context, origin, references)).toList(),
+            references.statuteVersions()
+        );
+    }
+
+    private SaveJudgmentCommand command(
+        TransactionRecordEntity transaction, BusinessContext context, JudgmentOrigin origin, JudgmentReferences references
+    ) {
         if (!transaction.userId().equals(context.userId())) {
             throw new IllegalArgumentException("Context belongs to another user: " + context.id());
         }
@@ -85,15 +109,13 @@ public class JudgmentExecutor {
         Judgment judgment = JudgmentEngine.judge(input, userContext, facts, ruleSet, references.publicHolidays());
 
         LocalDate approvedAt = transaction.approvedAt();
-        UUID judgmentId = judgmentService.save(new SaveJudgmentCommand(
-            transactionId, origin, rulesCommitSha, context.version(),
+        return new SaveJudgmentCommand(
+            transaction.id(), origin, rulesCommitSha, context.version(),
             approvedAt.getYear(), approvedAt,
             transaction.merchantCategory(), transaction.merchantRaw(), context.industryCode(),
             batchFacts.idsOf(transaction.userId(), transaction.batchId(), judgment.usedFacts()),
             judgment, AmountCalculator.finalAmount(judgment, input, userContext)
-        ), references.statuteVersions());
-        questionRepository.cancelPendingOfOtherRevisions(transactionId, judgmentId);
-        return judgmentId;
+        );
     }
 
     JudgmentReferences references() {

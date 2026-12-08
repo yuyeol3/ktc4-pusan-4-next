@@ -8,7 +8,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -73,6 +77,46 @@ public class JudgmentService {
             unmatchedLogRepository.save(new UnmatchedLogEntity(judgmentId, command));
         }
         return judgmentId;
+    }
+
+    /**
+     * save 와 같은 판정들을 저장하되 쿼리를 건마다가 아니라 묶음에 한 번씩 보낸다(run 묶음 판정).
+     * 부르는 쪽이 거래 락을 잡은 뒤에 부른다(TransactionRecordRepository.findAllByIdForUpdate).
+     * 판정을 모두 넣은 뒤 질문을 넣는다. 테이블이 번갈아 나오면 Hibernate 의 INSERT 배치가 끊긴다.
+     */
+    @Transactional
+    void saveAll(List<SaveJudgmentCommand> commands, StatuteVersions statuteVersions) {
+        List<UUID> transactionIds = commands.stream().map(SaveJudgmentCommand::transactionId).toList();
+        Map<UUID, Integer> latestRevisions = new HashMap<>();
+        judgmentRepository.findLatestRevisions(transactionIds)
+            .forEach(latest -> latestRevisions.put(latest.transactionId(), latest.revision()));
+
+        Map<UUID, UUID> judgmentIds = new LinkedHashMap<>();
+        Map<UUID, List<Long>> citations = new LinkedHashMap<>();
+        List<QuestionQueueEntity> questions = new ArrayList<>();
+        List<UnmatchedLogEntity> unmatchedLogs = new ArrayList<>();
+        for (SaveJudgmentCommand command : commands) {
+            Judgment judgment = command.judgment();
+            UUID judgmentId = uuidGenerator.generate();
+            int revision = latestRevisions.getOrDefault(command.transactionId(), 0) + 1;
+            judgmentRepository.save(new JudgmentEntity(judgmentId, command, revision));
+            judgmentIds.put(command.transactionId(), judgmentId);
+            citations.put(judgmentId, judgment.citations().stream()
+                .map(citation -> statuteVersions.effectiveVersionId(citation.statuteId(), command.statuteEffectiveDate()))
+                .distinct()
+                .toList());
+            judgment.questions().forEach(question ->
+                questions.add(new QuestionQueueEntity(uuidGenerator.generate(), judgmentId, question)));
+            if (judgment.unmatchedReason() != null) {
+                requireUnmatchedContext(command);
+                unmatchedLogs.add(new UnmatchedLogEntity(judgmentId, command));
+            }
+        }
+        questions.forEach(questionRepository::save);
+        citationRepository.insertAll(citations);
+        unmatchedLogs.forEach(unmatchedLogRepository::save);
+        transactionRepository.pointCurrentJudgmentsUnlessOverridden(judgmentIds);
+        questionRepository.cancelPendingOfOtherRevisions(transactionIds, judgmentIds.values());
     }
 
     // 락 획득 순서 불변식: user(app_user) → transaction. 여기서 잡는 transaction 락은

@@ -32,6 +32,16 @@ public interface TransactionRecordRepository
         @Param("transactionId") UUID transactionId
     );
 
+    // run 묶음 판정용. id 순서로 잠가 같은 거래들을 잠그는 다른 작업과 순서가 엇갈리지 않게 한다.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        select transaction
+        from TransactionRecordEntity transaction
+        where transaction.id in :transactionIds
+        order by transaction.id
+        """)
+    List<TransactionRecordEntity> findAllByIdForUpdate(@Param("transactionIds") Collection<UUID> transactionIds);
+
     @Query("select transaction.currentJudgmentId from TransactionRecordEntity transaction where transaction.id = :transactionId")
     Optional<UUID> findCurrentJudgmentId(@Param("transactionId") UUID transactionId);
 

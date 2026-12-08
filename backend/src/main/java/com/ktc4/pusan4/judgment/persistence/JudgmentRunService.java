@@ -164,6 +164,24 @@ public class JudgmentRunService {
         return true;
     }
 
+    /**
+     * 여러 건의 판정과 항목 성공 기록을 한 트랜잭션으로 묶는다. 건마다 커밋하면 커밋, run 행 잠금, 항목 조회와 갱신이 건수만큼 생겨
+     * 판정 계산보다 DB 왕복이 오래 걸렸다. 하나라도 실패하면 묶음 전체가 롤백되고, 실행기가 그 묶음을 judgeItem 으로 한 건씩 다시 판정한다.
+     * run 이 이미 끝났으면 판정하지 않고 false 를 돌려준다.
+     */
+    @Transactional
+    boolean judgeChunk(UUID runId, List<UUID> transactionIds, BusinessContext context, JudgmentReferences references) {
+        JudgmentRunEntity run = lock(runId);
+        if (!run.isRunning()) {
+            return false;
+        }
+        executor.judgeAll(transactionIds, context, new JudgmentOrigin(JudgmentOriginType.RUN, runId), references);
+        OffsetDateTime now = now();
+        itemRepository.succeedAll(runId, transactionIds, now);
+        run.recordSuccess(transactionIds.size(), now);
+        return true;
+    }
+
     @Transactional
     void recordFailure(UUID runId, UUID transactionId) {
         JudgmentRunEntity run = lock(runId);
