@@ -52,3 +52,8 @@
 - 테스트: `RecordingVerificationMailSender.lastCode` 가 코드가 올 때까지 최대 5초 기다린다. 발송 실패 테스트는 204 를 받고 메일 스레드가 하루 횟수를 0 으로 돌려놓는 것과 재발송 대기가 남는 것을 본다.
 - 확인: 백엔드 `gradlew check`(단위 463, 통합 329), 프론트 typecheck, lint, 테스트 397 통과. 로컬 pickle 스택에서 실제 Gmail 발송 응답이 약 5초에서 0.48초로 줄었다. 가입하지 않은 이메일의 재설정 요청은 6ms.
 - 남은 것: 배포로 서버가 멈추면 대기열의 메일은 10초까지 마저 보내고 나머지는 사라진다. 사용자가 다시 받으면 된다.
+
+## 15:00 실수로 커밋한 측정용 테스트를 추적에서 빼기
+
+- 브랜치: chore/untrack-bench-tests, 커밋 216403fa
+- 바로 앞 PR(#7)에서 `git add -A backend/src` 로 커밋하지 않던 측정용 테스트 두 개(`JudgmentRunBenchmarkIntegrationTest`, `EngineTimingTest`)가 함께 들어갔다. 다른 측정용 테스트처럼 로컬에만 두려고 추적에서 뺐다(파일은 로컬에 남김).
