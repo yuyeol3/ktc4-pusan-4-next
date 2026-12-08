@@ -55,10 +55,10 @@ sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapf
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 sudo mkdir -p /opt/ktc4 /etc/ktc4
-sudo git clone https://github.com/<owner>/<repo>.git /opt/ktc4/repo
+sudo git clone https://github.com/yuyeol3/ktc4-pusan-4-next.git /opt/ktc4/repo
 sudo cp /opt/ktc4/repo/deploy/pickle/pickle.env.example /etc/ktc4/pickle.env
 sudo chmod 600 /etc/ktc4/pickle.env
-sudoedit /etc/ktc4/pickle.env      # IMAGE_PREFIX=ghcr.io/<owner>/<repo>, 비밀번호와 키
+sudoedit /etc/ktc4/pickle.env      # IMAGE_PREFIX=ghcr.io/yuyeol3/ktc4-pusan-4-next, APP_AUTH_COOKIE_SECURE=true, 비밀번호와 키
 
 sudo cp /opt/ktc4/repo/deploy/pickle/ktc4-pickle-poll.* /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -67,4 +67,8 @@ journalctl -u ktc4-pickle-poll.service -f
 ```
 
 그다음 pickle 콘솔의 VM 「도메인·포트」에서 플랫폼 서브도메인을 `WEB_PORT`(기본 8080)에 연결한다.
+첫 배포가 끝나면 법령 조문을 받는다(위 「법령 조문 채우기」, VM 의 DB 는 로컬과 따로다). 법령 OC 에 VM 이 밖으로 나가는 IP
+(`curl -s https://ifconfig.me`)가 등록되어 있어야 한다. 명령의 `--env-file` 은 `/etc/ktc4/pickle.env`,
+`-f` 는 `/opt/ktc4/repo/deploy/pickle/compose.yaml` 로 바꾸고 `IMAGE_TAG=$(cat /opt/ktc4/current-sha)` 를 앞에 붙인다.
+
 카카오 로그인은 pickle 에서 쓰지 않는다. 키를 넘기지 않아 화면은 카카오 버튼을 숨기고 서버는 카카오 로그인에 503 을 준다.
