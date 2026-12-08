@@ -98,6 +98,24 @@ describe('httpApi', () => {
     expect(lastErrorTraceId()).toBe('tr-again');
   });
 
+  it('큰 본문은 gzip 으로 보낸다(pickle 앞단 nginx 의 1MB 한도)', async () => {
+    const transactions = Array.from({ length: 20000 }, (_, i) => ({ merchantRaw: `가맹점 ${i}`, amount: i }));
+    const body = { fileHash: 'h', transactions } as unknown as Parameters<typeof httpApi.uploads.create>[0];
+    await httpApi.uploads.create(body, 'key-1');
+    const { init, headers } = lastCall();
+    expect(headers['Content-Encoding']).toBe('gzip');
+    const inflated = await new Response(
+      (init.body as Blob).stream().pipeThrough(new DecompressionStream('gzip'))
+    ).text();
+    expect(JSON.parse(inflated)).toEqual(body);
+    expect((init.body as Blob).size).toBeLessThan(inflated.length / 5);
+  });
+
+  it('작은 본문은 그대로 보낸다', async () => {
+    await httpApi.judgments.override('j1', { toVerdict: 'AVAILABLE', reason: '업무' }, 'key-1');
+    expect(lastCall().headers['Content-Encoding']).toBeUndefined();
+  });
+
   it('비밀번호 변경은 PUT, 버그 신고는 POST 로 보낸다', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await httpApi.users.changePassword({ currentPassword: 'old', newPassword: 'new1234!' });

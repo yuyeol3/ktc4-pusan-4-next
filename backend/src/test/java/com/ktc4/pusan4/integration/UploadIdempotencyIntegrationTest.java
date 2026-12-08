@@ -67,6 +67,22 @@ class UploadIdempotencyIntegrationTest {
     }
 
     @Test
+    void gzip_body_is_inflated_before_reading() throws Exception {
+        // pickle 앞단 nginx 가 1MB 넘는 본문을 막아 화면이 큰 업로드를 gzip 으로 보낸다
+        mockMvc.perform(upload(unique(), body(unique())).header("Content-Encoding", "gzip")
+                .content(gzip(body(unique()))))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.transactionCount").value(2));
+    }
+
+    @Test
+    void body_that_says_gzip_but_is_not_is_400() throws Exception {
+        mockMvc.perform(upload(unique(), body(unique())).header("Content-Encoding", "gzip"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
     void same_key_and_same_payload_replays_first_response_without_new_batch() throws Exception {
         String key = unique();
         String body = body(unique());
@@ -204,7 +220,15 @@ class UploadIdempotencyIntegrationTest {
             .andReturn().getResponse().getContentAsString();
     }
 
-    private org.springframework.test.web.servlet.RequestBuilder upload(String key, String body) {
+    private static byte[] gzip(String text) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream zip = new java.util.zip.GZIPOutputStream(out)) {
+            zip.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return out.toByteArray();
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder upload(String key, String body) {
         return post("/api/v1/upload-batches")
             .header("Idempotency-Key", key)
             .contentType(MediaType.APPLICATION_JSON)
