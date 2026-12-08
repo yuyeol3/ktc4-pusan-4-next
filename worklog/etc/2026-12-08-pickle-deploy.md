@@ -61,3 +61,10 @@
 - SSH 로 VM(Ubuntu 26.04, 1 vCPU, 2 GiB)을 점검했다. ghcr.io, github, law.go.kr, smtp.gmail.com:587 은 닿는다. 밖으로 나가는 IP 는 164.125.221.122 다(법령 OC 에 등록할 값).
 - `llm.pcl.kr` 은 공인 주소 164.125.249.87 로만 풀리는데 VM 에서 그 주소의 443 이 시간 초과다. `pickle.pusan.ac.kr` 이 함께 풀리는 내부 주소 10.125.122.161 로 보내면 401(키 필요)로 닿는다. compose 의 `ai` 에 `extra_hosts` 로 박았다. 내부 주소가 바뀌면 깨진다.
 - VM 의 sudo 는 비밀번호가 필요하다. 비밀번호는 내(Claude)가 넣지 않으므로, 처음 준비를 `deploy/pickle/vm-setup.sh` 하나로 모아 사람이 한 번 sudo 로 돌리게 했다. 로그인 사용자를 docker 그룹에 넣어 이후 점검과 법령 받기는 SSH 로 한다. env 는 root:docker 640(docker 그룹은 이미 root 와 같은 권한).
+
+## 17:20 VM 첫 배포, 법령 받기, sh 줄바꿈
+
+- 브랜치: chore/pickle-sh-lf, 커밋 c49b76d6
+- 사용자가 `vm-setup.sh` 를 sudo 로 돌렸고, 타이머가 8cd0db86 을 받아 2분 30초 만에 띄웠다. 다섯 컨테이너 모두 healthy, 메모리 1.9 GiB 중 약 0.9 GiB 사용. VM 안에서 웹 200, API 401(로그인 필요), AI 컨테이너에서 llm.pcl.kr 401(키 없이 닿음).
+- VM 에서 법령을 받았다: 현재 조문 4,944행, 2024-01-01 뒤 지난 시행판 6,404행. OC 에 VM IP 가 이미 등록되어 있었다.
+- 처음 돌린 `vm-setup.sh` 가 `set: pipefail\r` 로 멈췄다. 로컬에서 브랜치를 바꾸며 작업 트리 파일이 CRLF 가 된 뒤 scp 로 올렸다. `.gitattributes` 의 `deploy/*.sh` 가 하위 폴더를 덮지 않아 `deploy/**/*.sh` 로 넓혔다. 이 머지가 VM 자동 배포 확인용이기도 하다.
