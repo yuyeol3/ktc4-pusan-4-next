@@ -8,6 +8,7 @@ import type {
   ClassificationReviewGroup,
   EffectiveStatus,
   HandoffNote,
+  UserMemory,
   Judgment,
   LimitYear,
   JudgmentRun,
@@ -255,7 +256,8 @@ const store = {
   ruleCandidates: RULE_CANDIDATES.map((c) => ({ ...c })) as RuleCandidate[],
   /** 다음 비서 요청을 이 오류로 실패시킨다 (개발용) */
   failAssistant: null as ApiRequestError | null,
-  handoffNotes: [] as HandoffNote[]
+  handoffNotes: [] as HandoffNote[],
+  memories: [] as UserMemory[]
 };
 
 /**
@@ -1508,6 +1510,8 @@ const mockGroups: Api = {
       return delay({ withdrawnCount: group.pairs.length, rejudgedTransactionCount: rejudged.length });
     },
     suggestions: (batchId) => delay({ items: suggestionsIn(batchId) }),
+    // 목업에는 모델이 없어 기억으로 채울 답을 만들지 않는다
+    memorySuggestions: () => delay([]),
     bulkAnswer: ({ batchId, factType, answer }) => {
       // 이 배치의 PENDING 중 factType 이 같은 질문만 한 번에 닫는다. 새 Run 은 만들지 않는다 (3.11)
       if (!store.batches.some((b) => b.id === batchId))
@@ -1720,6 +1724,16 @@ const mockGroups: Api = {
         questions: { pendingCount: questions.count, pendingAmount: questions.amount, fillableFromPrevious: fillableIn(batchId) },
         next
       });
+    }
+  },
+
+  memories: {
+    list: () => delay([...store.memories]),
+    remove: (memoryId) => {
+      if (!store.memories.some((memory) => memory.id === memoryId))
+      return notFound('MEMORY_NOT_FOUND', '기억을 찾을 수 없습니다.');
+      store.memories = store.memories.filter((memory) => memory.id !== memoryId);
+      return delay(undefined);
     }
   },
 

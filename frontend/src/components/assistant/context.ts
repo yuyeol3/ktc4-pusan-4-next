@@ -19,6 +19,16 @@ export interface ChatEntry {
   local?: boolean;
   /** 답 아래의 다음 답 칩. 보고 있는 거래의 남은 질문 하나와 그 선택지다 */
   next?: NextAnswers;
+  /** 이 턴에 저장한 기억이나 「기억한 것」 목록. 줄마다 [지우기]가 붙는다 (agent-secretary.md 3.2) */
+  memory?: MemoryLine[];
+}
+
+/** 기억 한 줄. LIST 는 「기억한 것」 목록의 줄이다 */
+export interface MemoryLine {
+  id: string;
+  fact: string | null;
+  op: 'ADD' | 'UPDATE' | 'DELETE' | 'LIST';
+  state: 'kept' | 'busy' | 'removed' | 'failed';
 }
 
 /** 다음 답 칩의 재료. 칩을 누르면 그 값의 답 카드가 열리고, 사용자가 [적용]을 누른다 */
@@ -56,6 +66,10 @@ export interface AssistantValue {
   showHelp: (topicId: string) => void;
   /** 다음 할 일. 진행 상황 API 로 답한다 */
   showNext: () => Promise<void>;
+  /** 기억한 것. 비서를 부르지 않고 기억 목록 API 로 답한다 */
+  showMemories: () => Promise<void>;
+  /** 답 아래 기억 한 줄을 지운다 */
+  forget: (entryId: string, index: number) => Promise<void>;
   apply: (entryId: string, index: number) => Promise<void>;
   setSubject: (transactionId: string | null) => void;
   nudge: Nudge | null;

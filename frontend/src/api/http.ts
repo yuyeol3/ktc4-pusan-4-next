@@ -430,7 +430,13 @@ export const httpApi: Api = {
     respond: (body) => post('/question-responses', body),
     withdraw: (body) => post('/question-responses/withdraw', body),
     bulkAnswer: (body) => post('/questions/bulk-answer', body),
-    suggestions: (batchId) => get('/questions/suggestions', { batchId })
+    suggestions: (batchId) => get('/questions/suggestions', { batchId }),
+    memorySuggestions: (batchId) => get('/questions/memory-suggestions', { batchId })
+  },
+
+  memories: {
+    list: () => get('/users/me/memories'),
+    remove: (memoryId) => del(`/users/me/memories/${memoryId}`)
   },
 
   // 경로는 api.md 와 같다

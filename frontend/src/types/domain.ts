@@ -520,12 +520,14 @@ export interface UnresolvedPage<T> extends Page<T> {
 export type QuestionPage<T> = UnresolvedPage<T>;
 
 /** 답의 출처 (agent-secretary.md 10장 필드 추가). 사용자가 직접 고르면 보내지 않는다 */
-export type AnswerSource = 'ASSISTANT' | 'PREVIOUS_ANSWER';
+export type AnswerSource = 'ASSISTANT' | 'PREVIOUS_ANSWER' | 'MEMORY';
 
 export interface QuestionResponseRequest {
   questionIds: string[];
   answer: { value: string };
   source?: AnswerSource;
+  /** source 가 MEMORY 일 때만. 서버가 그 기억의 quote 를 답의 근거로 옮겨 둔다 (api.md 3.10) */
+  memoryId?: string;
 }
 
 export interface QuestionResponseResult {
@@ -634,6 +636,41 @@ export interface AssistantChatResponse {
   answer: string;
   proposals: AssistantProposal[];
   traceId: string | null;
+  /** 이 턴에 서버가 저장한 기억 작업 (api.md 3.14 기억). 없으면 빈 배열이나 undefined */
+  memoryUpdates?: MemoryUpdate[];
+}
+
+/** Really 가 대화에서 정리해 둔 사실 한 줄과 그 근거가 된 사용자의 말 (agent-secretary.md 3.2) */
+export interface UserMemory {
+  id: string;
+  fact: string;
+  quote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryUpdate {
+  op: 'ADD' | 'UPDATE' | 'DELETE';
+  id: string;
+  /** DELETE 면 null */
+  fact: string | null;
+}
+
+/**
+ * GET /questions/memory-suggestions 한 줄. 기억 하나가 질문 종류 하나에 주는 답과 그 답으로 채울 그룹들.
+ * broad 는 가맹점을 집지 않고 그 종류 전체에 쓰는 규칙이라 미리 고르지 않는다
+ */
+export interface MemorySuggestion {
+  memoryId: string;
+  fact: string;
+  quote: string;
+  code: string;
+  questionText: string;
+  value: string;
+  broad: boolean;
+  count: number;
+  totalAmount: number;
+  groups: { groupKey: string; factType: string; questionIds: string[]; merchant: string | null; count: number; totalAmount: number }[];
 }
 
 /** 다음 할 일. 아래 순서로 처음 맞는 것 하나다. 마지막 실행이 FAILED 면 CONFIRM 이다 (api.md GET /progress) */

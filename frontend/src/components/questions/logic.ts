@@ -1,6 +1,6 @@
 import { ApiRequestError } from '../../api/contract';
 import type { Api } from '../../api/contract';
-import type { AnswerSource, Coded, Judgment, QuestionGroup, Verdict } from '../../types/domain';
+import type { AnswerSource, Coded, Judgment, MemorySuggestion, QuestionGroup, Verdict } from '../../types/domain';
 
 /**
  * 질문 선택지의 화면 이름. 서버에는 룰카드 값을 그대로 보내고 화면에서만 풀어 쓴다.
@@ -110,3 +110,26 @@ export async function verdictsAfter(api: Api, group: QuestionGroup): Promise<Ver
  */
 export const withHeld = <T>(items: T[], held: {index: number;item: T;}[]): T[] =>
 held.reduce((list, { index, item }) => [...list.slice(0, index), item, ...list.slice(index)], items);
+
+/** 질문 그룹의 키. 화면과 기억 제안이 같은 그룹을 가리키는지 볼 때 쓴다 */
+export const groupKeyOf = (group: {groupKey: string;factType: string;}) => `${group.groupKey}|${group.factType}`;
+
+/**
+ * 기억 제안에서 이미 답한 그룹을 빼고 건수와 금액을 다시 센다. 제안은 화면을 열 때 한 번 읽어(모델을 부른다)
+ * 그 뒤 답한 그룹이 남아 있다. 다 빠진 제안은 버린다
+ */
+export const openMemorySuggestions = (suggestions: MemorySuggestion[], answered: Set<string>): MemorySuggestion[] =>
+suggestions.flatMap((suggestion) => {
+  const groups = suggestion.groups.filter((group) => !answered.has(groupKeyOf(group)));
+  return groups.length === 0 ?
+  [] :
+  [{
+    ...suggestion,
+    groups,
+    count: groups.reduce((sum, group) => sum + group.count, 0),
+    totalAmount: groups.reduce((sum, group) => sum + group.totalAmount, 0)
+  }];
+});
+
+/** 기억 제안 하나의 키. 같은 기억이 다른 질문 종류에도 답할 수 있다 */
+export const memorySuggestionKey = (suggestion: MemorySuggestion) => `${suggestion.memoryId}|${suggestion.code}`;
