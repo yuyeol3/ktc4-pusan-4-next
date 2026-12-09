@@ -30,11 +30,14 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
@@ -46,7 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Really 의 기억 (api.md 3.15, agent-secretary.md 3.2). 기억은 매 턴 지시문에 실리므로 신뢰 경계인 백엔드가 지키는 것을 본다.
- * 기억은 서버가 DB 에서 읽어 싣고, AI 서버가 낸 기억 작업은 이번 턴 메시지의 인용이 있을 때만 남기고, 남의 기억은 건드리지 못한다.
+ * 기억은 저장·수정 시점에 한 번만 컴파일해 DB 에 저장하고, 질문 화면 조회는 LLM 호출 없이 DB 규칙으로 매칭한다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -60,9 +63,10 @@ class UserMemoryIntegrationTest {
 
     private static final AtomicReference<String> CHAT_BODY = new AtomicReference<>();
     private static final AtomicReference<String> CHAT_REPLY = new AtomicReference<>();
-    private static final AtomicReference<String> RULES_BODY = new AtomicReference<>();
-    private static final AtomicReference<String> RULES_REPLY = new AtomicReference<>();
-    private static final AtomicInteger RULES_CALLS = new AtomicInteger();
+    private static final AtomicReference<String> COMPILE_BODY = new AtomicReference<>();
+    private static final AtomicReference<Function<String, String>> COMPILE_HANDLER = new AtomicReference<>();
+    private static final AtomicInteger COMPILE_STATUS = new AtomicInteger(200);
+    private static final AtomicInteger COMPILE_CALLS = new AtomicInteger();
     private static final HttpServer AI = fakeAiServer();
 
     @DynamicPropertySource
@@ -91,9 +95,10 @@ class UserMemoryIntegrationTest {
     void setUp() {
         CHAT_BODY.set(null);
         CHAT_REPLY.set(reply("[]"));
-        RULES_BODY.set(null);
-        RULES_REPLY.set("{\"rules\": [], \"tokens\": 10}");
-        RULES_CALLS.set(0);
+        COMPILE_BODY.set(null);
+        COMPILE_STATUS.set(200);
+        COMPILE_HANDLER.set(body -> "{\"rules\": [], \"tokens\": 10, \"billable\": false}");
+        COMPILE_CALLS.set(0);
         var keys = redis.keys("assistant:*");
         if (keys != null && !keys.isEmpty()) {
             redis.delete(keys);
@@ -126,7 +131,7 @@ class UserMemoryIntegrationTest {
     }
 
     @Test
-    void memory_operations_are_kept_only_when_quoted_from_this_turns_message() throws Exception {
+    void memory_operations_are_kept_only_when_quoted_from_this_turns_message_and_compiled_immediately() throws Exception {
         UUID mine = insertMemory(TestUser.ID, "코레일은 강의 출장", "코레일은 전부 강의 출장이야");
         UUID theirs = insertMemory(otherUser, "남의 기억", "남의 기억이야 이건");
         CHAT_REPLY.set(reply("""
@@ -151,6 +156,10 @@ class UserMemoryIntegrationTest {
 
         assertThat(facts(TestUser.ID)).containsExactly("스타벅스 센텀점은 거래처 미팅용");
         assertThat(facts(otherUser)).containsExactly("남의 기억");
+        // 추가된 기억 1건만 저장 시점에 컴파일된다.
+        assertThat(COMPILE_CALLS.get()).isEqualTo(1);
+        assertThat(COMPILE_BODY.get()).contains("스타벅스 센텀점은 거래처 미팅용", "CAFE_PURPOSE")
+            .doesNotContain("WEEKEND_CAFE_PURPOSE", "코레일은 강의 출장");
     }
 
     @Test
@@ -229,31 +238,108 @@ class UserMemoryIntegrationTest {
     }
 
     @Test
-    void suggestions_fill_questions_from_the_models_rules_without_sending_amounts_or_presumed_questions() throws Exception {
+    void compiled_rules_fill_questions_across_reads_and_uploads_without_calling_ai_again() throws Exception {
+        Upload first = upload(TestUser.ID);
+        first.judged("카페", "스타벅스 센텀점", "2025-10-08");
+        first.judged("카페", "스타벅스 센텀점", "2025-10-09");
+        first.judged("카페", "컴포즈커피", "2025-10-10");
+        first.judged("카페", "스타벅스 센텀점", "2025-10-11"); // 토요일. 소명 대기라 채우지 않는다(C-5)
+
+        Upload second = upload(TestUser.ID);
+        second.judged("카페", "스타벅스 센텀점", "2025-11-05");
+
+        CHAT_REPLY.set(reply("""
+            [{"op": "ADD", "fact": "스타벅스 센텀점은 거래처 미팅용", "quote": "스타벅스 센텀점은 거의 거래처 미팅할 때만 가"}]
+            """));
+        COMPILE_HANDLER.set(body -> {
+            String memoryId = extractFirstMemoryId(body);
+            return """
+                {"rules": [{"memoryId": "%s", "code": "CAFE_PURPOSE", "value": "업무미팅", "merchantKeywords": ["스타벅스 센텀점"]},
+                           {"memoryId": "%s", "code": "WEEKEND_CAFE_PURPOSE", "value": "업무미팅", "merchantKeywords": null}],
+                 "tokens": 500, "billable": false}
+                """.formatted(memoryId, memoryId);
+        });
+
+        chat("{\"message\": \"스타벅스 센텀점은 거의 거래처 미팅할 때만 가\"}").andExpect(status().isOk());
+        assertThat(COMPILE_CALLS.get()).isEqualTo(1);
+        // 컴파일 요청에는 거래 금액, 날짜, 배치 가맹점, 소명 대기 코드가 들어가지 않는다.
+        assertThat(COMPILE_BODY.get()).contains("CAFE_PURPOSE")
+            .doesNotContain("WEEKEND_CAFE_PURPOSE", "컴포즈커피", "6500", "2025-10");
+        // 무료 모델(billable=false) 컴파일은 유료 하루 토큰 한도(chat 의 100토큰만 기록)를 깎지 않는다.
+        String tokenKey = "assistant:tokens:user:" + TestUser.ID + ":" + LocalDate.now(ZoneId.of("Asia/Seoul"));
+        assertThat(redis.opsForValue().get(tokenKey)).isEqualTo("100");
+
+        // 질문 화면 조회(첫 업로드 2회 + 새 업로드 1회): 이미 컴파일돼 AI 서버를 한 번도 다시 부르지 않는다.
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", first.batchId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].quote").value("스타벅스 센텀점은 거의 거래처 미팅할 때만 가"))
+                .andExpect(jsonPath("$[0].value").value("업무미팅"))
+                .andExpect(jsonPath("$[0].broad").value(false))
+                .andExpect(jsonPath("$[0].count").value(2))
+                .andExpect(jsonPath("$[0].groups", hasSize(2)));
+        }
+        mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", second.batchId.toString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", hasSize(1)))
+            .andExpect(jsonPath("$[0].count").value(1));
+
+        assertThat(COMPILE_CALLS.get()).isEqualTo(1);
+    }
+
+    @Test
+    void uncompiled_legacy_memory_is_compiled_lazily_once_and_zero_rule_memory_is_not_retried() throws Exception {
         Upload upload = upload(TestUser.ID);
         upload.judged("카페", "스타벅스 센텀점", "2025-10-08");
-        upload.judged("카페", "스타벅스 센텀점", "2025-10-09");
-        upload.judged("카페", "컴포즈커피", "2025-10-10");
-        upload.judged("카페", "스타벅스 센텀점", "2025-10-11"); // 토요일. 소명 대기라 채우지 않는다(C-5)
-        UUID memory = insertMemory(TestUser.ID, "스타벅스 센텀점은 거래처 미팅용", "스타벅스 센텀점은 거의 거래처 미팅할 때만 가");
-        RULES_REPLY.set("""
-            {"rules": [{"memoryId": "%s", "code": "CAFE_PURPOSE", "value": "업무미팅", "merchants": ["스타벅스 센텀점"]},
-                       {"memoryId": "%s", "code": "WEEKEND_CAFE_PURPOSE", "value": "업무미팅", "merchants": null}],
-             "tokens": 120}
-            """.formatted(memory, memory));
+        insertMemory(TestUser.ID, "부산 센텀에서 일하는 1인 개발자", "나는 부산 센텀에서 일하는 1인 개발자야");
+
+        // 첫 조회에서 미컴파일 기억을 1회 컴파일하고(규칙 0개), 두 번째 조회는 다시 부르지 않는다.
+        mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", upload.batchId.toString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", hasSize(0)));
+        mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", upload.batchId.toString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", hasSize(0)));
+
+        assertThat(COMPILE_CALLS.get()).isEqualTo(1);
+    }
+
+    @Test
+    void compile_failure_keeps_chat_and_suggestions_working_and_retries_next_time() throws Exception {
+        Upload upload = upload(TestUser.ID);
+        upload.judged("카페", "스타벅스 센텀점", "2025-10-08");
+        CHAT_REPLY.set(reply("""
+            [{"op": "ADD", "fact": "스타벅스 센텀점은 거래처 미팅용", "quote": "스타벅스 센텀점은 거의 거래처 미팅할 때만 가"}]
+            """));
+        COMPILE_STATUS.set(503);
+
+        // 컴파일이 503 으로 실패해도 대화와 기억 저장은 정상 성공한다(QR-4).
+        chat("{\"message\": \"스타벅스 센텀점은 거의 거래처 미팅할 때만 가\"}")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.memoryUpdates", hasSize(1)));
+
+        // 질문 화면도 503 이 아니라 빈 목록으로 열린다.
+        mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", upload.batchId.toString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", hasSize(0)));
+
+        // AI 서버가 복구되면 미컴파일 기억을 한 번 컴파일해 제안을 돌려주고, 이후 조회는 0회다.
+        COMPILE_STATUS.set(200);
+        COMPILE_HANDLER.set(body -> """
+            {"rules": [{"memoryId": "%s", "code": "CAFE_PURPOSE", "value": "업무미팅", "merchantKeywords": ["스타벅스 센텀점"]}],
+             "tokens": 120, "billable": false}
+            """.formatted(extractFirstMemoryId(body)));
 
         mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", upload.batchId.toString()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$", hasSize(1)))
-            .andExpect(jsonPath("$[0].memoryId").value(memory.toString()))
-            .andExpect(jsonPath("$[0].quote").value("스타벅스 센텀점은 거의 거래처 미팅할 때만 가"))
-            .andExpect(jsonPath("$[0].value").value("업무미팅"))
-            .andExpect(jsonPath("$[0].broad").value(false))
-            .andExpect(jsonPath("$[0].count").value(2))
-            .andExpect(jsonPath("$[0].groups", hasSize(2)));
-
-        assertThat(RULES_BODY.get()).contains("CAFE_PURPOSE", "컴포즈커피")
-            .doesNotContain("WEEKEND_CAFE_PURPOSE", "6500", "2025-10");
+            .andExpect(jsonPath("$[0].value").value("업무미팅"));
+        int afterRecovery = COMPILE_CALLS.get();
+        mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", upload.batchId.toString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", hasSize(1)));
+        assertThat(COMPILE_CALLS.get()).isEqualTo(afterRecovery);
     }
 
     @Test
@@ -264,7 +350,7 @@ class UserMemoryIntegrationTest {
         mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", upload.batchId.toString()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$", hasSize(0)));
-        assertThat(RULES_CALLS.get()).isZero();
+        assertThat(COMPILE_CALLS.get()).isZero();
     }
 
     @Test
@@ -274,6 +360,11 @@ class UserMemoryIntegrationTest {
         mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", theirs.batchId.toString()))
             .andExpect(status().isNotFound())
             .andExpect(jsonPath("$.code").value("BATCH_NOT_FOUND"));
+    }
+
+    private static String extractFirstMemoryId(String json) {
+        int idx = json.indexOf("\"id\":\"");
+        return json.substring(idx + 6, idx + 42);
     }
 
     private ResultActions chat(String body) throws Exception {
@@ -369,12 +460,18 @@ class UserMemoryIntegrationTest {
             HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
             server.createContext("/assistant/chat", exchange -> {
                 CHAT_BODY.set(read(exchange));
-                respond(exchange, CHAT_REPLY.get());
+                respond(exchange, 200, CHAT_REPLY.get());
             });
-            server.createContext("/memory/rules", exchange -> {
-                RULES_CALLS.incrementAndGet();
-                RULES_BODY.set(read(exchange));
-                respond(exchange, RULES_REPLY.get());
+            server.createContext("/memory/compile", exchange -> {
+                COMPILE_CALLS.incrementAndGet();
+                String body = read(exchange);
+                COMPILE_BODY.set(body);
+                int status = COMPILE_STATUS.get();
+                if (status != 200) {
+                    respond(exchange, status, "{\"detail\": \"MEMORY_COMPILE_UNAVAILABLE\"}");
+                } else {
+                    respond(exchange, 200, COMPILE_HANDLER.get().apply(body));
+                }
             });
             server.start();
             return server;
@@ -387,10 +484,10 @@ class UserMemoryIntegrationTest {
         return new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
     }
 
-    private static void respond(HttpExchange exchange, String json) throws IOException {
+    private static void respond(HttpExchange exchange, int status, String json) throws IOException {
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
-        exchange.sendResponseHeaders(200, body.length);
+        exchange.sendResponseHeaders(status, body.length);
         exchange.getResponseBody().write(body);
         exchange.close();
     }

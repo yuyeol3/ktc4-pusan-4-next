@@ -4,6 +4,7 @@ import com.ktc4.pusan4.memory.domain.MemoryOperation;
 import com.ktc4.pusan4.memory.domain.MemoryRules;
 import com.ktc4.pusan4.memory.domain.MemoryUpdate;
 import com.ktc4.pusan4.memory.domain.UserMemory;
+import com.ktc4.pusan4.memory.domain.UserMemoryRule;
 import com.ktc4.pusan4.shared.UuidGenerator;
 import com.ktc4.pusan4.shared.api.ApiException;
 import org.slf4j.Logger;
@@ -15,9 +16,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Really 의 기억 (docs/agent-secretary.md 3.2). 사용자 소유이고, 탈퇴하면 FK ON DELETE CASCADE 가 지운다.
@@ -29,11 +34,18 @@ public class UserMemoryService {
     private static final Logger log = LoggerFactory.getLogger(UserMemoryService.class);
 
     private final UserMemoryRepository memoryRepository;
+    private final UserMemoryRuleRepository ruleRepository;
     private final UuidGenerator uuidGenerator;
     private final Clock clock;
 
-    public UserMemoryService(UserMemoryRepository memoryRepository, UuidGenerator uuidGenerator, Clock clock) {
+    public UserMemoryService(
+        UserMemoryRepository memoryRepository,
+        UserMemoryRuleRepository ruleRepository,
+        UuidGenerator uuidGenerator,
+        Clock clock
+    ) {
         this.memoryRepository = memoryRepository;
+        this.ruleRepository = ruleRepository;
         this.uuidGenerator = uuidGenerator;
         this.clock = clock;
     }
@@ -46,10 +58,83 @@ public class UserMemoryService {
             .toList();
     }
 
+    /** 지정한 기억들만 넣은 순서대로 읽는다. 저장·수정 직후 규칙 컴파일 대상 조회에 쓴다. */
+    @Transactional(readOnly = true)
+    public List<UserMemory> listByIds(UUID userId, Collection<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        return memoryRepository.findByUserIdAndIdInOrderByCreatedAtAscIdAsc(userId, ids).stream()
+            .map(UserMemoryEntity::toDomain)
+            .toList();
+    }
+
+    /** 아직 규칙으로 컴파일되지 않은 기억(이전 버전 행이나 일시 실패). */
+    @Transactional(readOnly = true)
+    public List<UserMemory> listUncompiled(UUID userId) {
+        return memoryRepository.findByUserIdAndRulesCompiledAtIsNullOrderByCreatedAtAscIdAsc(userId).stream()
+            .map(UserMemoryEntity::toDomain)
+            .toList();
+    }
+
+    /** 사용자의 모든 기억에 대해 DB 에 저장된 컴파일 규칙. 질문 화면 조회에서 LLM 없이 매칭할 때 쓴다. */
+    @Transactional(readOnly = true)
+    public List<UserMemoryRule> listRules(UUID userId, Collection<UUID> memoryIds) {
+        if (memoryIds == null || memoryIds.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> ownedIds = memoryRepository.findByUserIdAndIdInOrderByCreatedAtAscIdAsc(userId, memoryIds).stream()
+            .map(UserMemoryEntity::id)
+            .collect(Collectors.toSet());
+        if (ownedIds.isEmpty()) {
+            return List.of();
+        }
+        return ruleRepository.findByMemoryIdInOrderByCreatedAtAscIdAsc(ownedIds).stream()
+            .map(UserMemoryRuleEntity::toDomain)
+            .toList();
+    }
+
+    /**
+     * 컴파일 결과를 DB 에 저장하고 {@code rules_compiled_at} 을 찍는다.
+     * 컴파일하는 사이에 지워지거나 수정된 기억은 덮어쓰지 않는다.
+     */
+    @Transactional
+    public void saveCompiledRules(UUID userId, List<UserMemory> compiledMemories, List<UserMemoryRule> rules) {
+        if (compiledMemories == null || compiledMemories.isEmpty()) {
+            return;
+        }
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        Map<UUID, OffsetDateTime> expectedUpdatedAt = compiledMemories.stream()
+            .collect(Collectors.toMap(UserMemory::id, UserMemory::updatedAt, (a, b) -> a));
+        List<UserMemoryEntity> entities = memoryRepository
+            .findByUserIdAndIdInOrderByCreatedAtAscIdAsc(userId, expectedUpdatedAt.keySet());
+        Set<UUID> validIds = entities.stream()
+            .filter(entity -> entity.updatedAt().toInstant().equals(expectedUpdatedAt.get(entity.id()).toInstant()))
+            .map(UserMemoryEntity::id)
+            .collect(Collectors.toSet());
+        if (validIds.isEmpty()) {
+            return;
+        }
+        ruleRepository.deleteByMemoryIdIn(validIds);
+        List<UserMemoryRuleEntity> rows = rules.stream()
+            .filter(rule -> validIds.contains(rule.memoryId()))
+            .map(rule -> new UserMemoryRuleEntity(
+                uuidGenerator.generate(), rule.memoryId(), rule.code(), rule.value(), rule.merchantKeywords(), now))
+            .toList();
+        if (!rows.isEmpty()) {
+            ruleRepository.saveAll(rows);
+        }
+        entities.stream()
+            .filter(entity -> validIds.contains(entity.id()))
+            .forEach(entity -> entity.markCompiled(now));
+    }
+
     /** 남의 기억은 없는 기억과 같은 404 다. 행을 지운다. 이미 이 기억을 근거로 한 답의 근거 문장은 답에 남는다. */
     @Transactional
     public void delete(UUID userId, UUID memoryId) {
-        memoryRepository.delete(owned(userId, memoryId));
+        UserMemoryEntity entity = owned(userId, memoryId);
+        ruleRepository.deleteByMemoryId(entity.id());
+        memoryRepository.delete(entity);
     }
 
     /** 이 기억을 근거로 답할 때 답에 복사해 둘 사용자의 말. */
@@ -115,6 +200,7 @@ public class UserMemoryService {
                     yield Optional.of("MEMORY_FULL");
                 }
                 target.get().rewrite(fact, operation.quote().strip(), now);
+                ruleRepository.deleteByMemoryId(target.get().id());
                 applied.add(new MemoryUpdate(MemoryOperation.Op.UPDATE, operation.id(), fact));
                 yield Optional.empty();
             }
@@ -127,6 +213,7 @@ public class UserMemoryService {
                 if (rejected.isPresent()) {
                     yield rejected;
                 }
+                ruleRepository.deleteByMemoryId(target.get().id());
                 memoryRepository.delete(target.get());
                 applied.add(new MemoryUpdate(MemoryOperation.Op.DELETE, operation.id(), target.get().fact()));
                 yield Optional.empty();

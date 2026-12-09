@@ -119,6 +119,20 @@ describe('기억으로 채울 수 있는 답', () => {
     expect(button(/개 적용/).textContent).toBe('1개 적용');
   });
 
+  it('전체 선택·전체 해제 버튼으로 넓은 규칙까지 한 번에 체크하고 해제한다', async () => {
+    await mount();
+
+    await click(button(/전체 선택/));
+    expect(box('mem-1|CAFE_PURPOSE').checked).toBe(true);
+    expect(box('mem-2|DELIVERY_PURPOSE').checked).toBe(true);
+    expect(button(/개 적용/).textContent).toBe('2개 적용');
+
+    await click(button(/전체 해제/));
+    expect(box('mem-1|CAFE_PURPOSE').checked).toBe(false);
+    expect(box('mem-2|DELIVERY_PURPOSE').checked).toBe(false);
+    expect(button(/개 적용/).disabled).toBe(true);
+  });
+
   it('고른 기억의 그룹을 묶음 응답 한 번으로 답하고, 되돌리면 그 답을 거둔다', async () => {
     await mount();
 

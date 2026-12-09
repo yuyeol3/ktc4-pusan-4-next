@@ -1,10 +1,13 @@
 package com.ktc4.pusan4.assistant;
 
 import com.ktc4.pusan4.assistant.api.MemorySuggestion;
+import com.ktc4.pusan4.judgment.domain.JudgmentRevision;
 import com.ktc4.pusan4.judgment.domain.Question;
 import com.ktc4.pusan4.judgment.domain.QuestionGroup;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueryService;
+import com.ktc4.pusan4.memory.domain.MemoryRules;
 import com.ktc4.pusan4.memory.domain.UserMemory;
+import com.ktc4.pusan4.memory.domain.UserMemoryRule;
 import com.ktc4.pusan4.memory.persistence.UserMemoryService;
 import com.ktc4.pusan4.transaction.persistence.UploadBatchService;
 import org.springframework.stereotype.Service;
@@ -12,43 +15,47 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
  * 기억으로 채운 답 (api.md 3.15, agent-secretary.md 3.2). 읽기만 한다. 적용은 POST /question-responses 에
  * source=MEMORY 와 memoryId 를 실어 사용자가 한다.
  *
- * <p>어느 기억을 어느 질문에 쓸지는 AI 서버의 모델이 정하고(적용 규칙), 규칙을 질문 그룹으로 펼치는 일은 여기서 한다.
- * 그래서 업로드가 커도 모델 호출은 한 번이다. 소명 대기 그룹은 모델에 보내지도 않는다(C-5).
+ * <p>기억을 저장·수정할 때 컴파일해 DB 에 넣어 둔 {@link UserMemoryRule} 을 읽어 코드로 매칭한다.
+ * 이미 컴파일된 기억만 있으면 질문 화면을 몇 번 열든, 새 업로드를 올리든 LLM 을 부르지 않는다(0토큰).
+ * 이전 버전 기억이나 일시 실패로 미컴파일된 기억이 있을 때만 그 기억들만 한 번 컴파일한다.
+ * 소명 대기 그룹은 채우지 않는다(C-5).
  */
 @Service
 public class MemorySuggestionService {
 
+    private static final int MIN_KEYWORD_CHARS = 2;
+    private static final Pattern ASCII_ALNUM = Pattern.compile("^[a-z0-9]+$");
+
     private final UploadBatchService batchService;
     private final QuestionQueryService queryService;
     private final UserMemoryService memoryService;
-    private final AssistantTokenBudget tokenBudget;
-    private final AssistantClient client;
+    private final MemoryRuleCompiler ruleCompiler;
 
     MemorySuggestionService(
         UploadBatchService batchService,
         QuestionQueryService queryService,
         UserMemoryService memoryService,
-        AssistantTokenBudget tokenBudget,
-        AssistantClient client
+        MemoryRuleCompiler ruleCompiler
     ) {
         this.batchService = batchService;
         this.queryService = queryService;
         this.memoryService = memoryService;
-        this.tokenBudget = tokenBudget;
-        this.client = client;
+        this.ruleCompiler = ruleCompiler;
     }
 
-    /** 남의 업로드는 없는 업로드와 같은 404 다. 기억이나 답할 질문이 없으면 모델을 부르지 않는다. */
+    /** 남의 업로드는 없는 업로드와 같은 404 다. 기억이나 답할 질문이 없으면 아무것도 부르지 않는다. */
     public List<MemorySuggestion> suggest(UUID userId, UUID batchId) {
         batchService.get(userId, batchId);
         List<UserMemory> memories = memoryService.list(userId);
@@ -58,50 +65,41 @@ public class MemorySuggestionService {
         if (memories.isEmpty() || groups.isEmpty()) {
             return List.of();
         }
-        tokenBudget.check(userId);
-        MemoryRulesReply reply = client.memoryRules(new MemoryRulesRequest(
-            memories.stream().map(memory -> new MemoryRulesRequest.Memory(memory.id(), memory.fact(), memory.quote())).toList(),
-            kinds(groups)));
-        tokenBudget.record(userId, reply.usedTokens());
-        return expand(reply.rules() == null ? List.of() : reply.rules(), memories, groups);
-    }
-
-    /** 질문 종류(질문 코드)마다 한 줄. 같은 코드는 같은 카드의 질문이라 문구와 선택지가 같다. */
-    private static List<MemoryRulesRequest.QuestionKind> kinds(List<QuestionGroup> groups) {
-        Map<String, List<Question>> byCode = groups.stream()
-            .flatMap(group -> group.questions().stream())
-            .collect(Collectors.groupingBy(Question::code, LinkedHashMap::new, Collectors.toList()));
-        return byCode.values().stream().map(questions -> {
-            Question first = questions.getFirst();
-            Map<String, String> merchants = new LinkedHashMap<>();
-            questions.forEach(question -> merchants.putIfAbsent(
-                question.transaction().merchantNorm(), question.transaction().merchantRaw()));
-            return new MemoryRulesRequest.QuestionKind(first.code(), first.factType(), first.questionText(), first.options(),
-                merchants.entrySet().stream().map(e -> new MemoryRulesRequest.Merchant(e.getKey(), e.getValue())).toList());
-        }).toList();
+        List<UserMemory> uncompiled = memoryService.listUncompiled(userId);
+        if (!uncompiled.isEmpty()) {
+            ruleCompiler.compile(userId, uncompiled);
+        }
+        List<UserMemoryRule> rules = memoryService.listRules(
+            userId, memories.stream().map(UserMemory::id).toList());
+        return expand(rules, memories, groups);
     }
 
     /**
-     * 규칙을 그룹으로 펼친다. 가맹점을 집은 규칙이 넓은 규칙보다 먼저이고, 같은 단계의 규칙끼리 답이 갈리는 그룹은 뺀다.
-     * 모델 출력이라 기억, 질문 코드, 선택지, 가맹점이 실제로 있는지 다시 본다.
+     * 컴파일된 규칙을 질문 그룹으로 펼친다. 가맹점을 집은 규칙이 넓은 규칙보다 먼저이고, 같은 단계의 규칙끼리 답이 갈리는 그룹은 뺀다.
+     * 기억에 해당 질문 코드의 특정 가맹점 이름이 직접 나와 있으면 넓은 규칙(*)으로 오적용하지 않는다.
      */
     static List<MemorySuggestion> expand(
-        List<MemoryRulesReply.Rule> rules, List<UserMemory> memories, List<QuestionGroup> groups
+        List<UserMemoryRule> rules, List<UserMemory> memories, List<QuestionGroup> groups
     ) {
         Map<UUID, UserMemory> memoryById = memories.stream()
             .collect(Collectors.toMap(UserMemory::id, Function.identity()));
-        List<MemoryRulesReply.Rule> valid = rules.stream()
-            .filter(rule -> rule != null && memoryById.containsKey(rule.memoryId()) && rule.code() != null)
-            .filter(rule -> groups.stream().anyMatch(group -> matches(rule, group)))
+        Map<String, List<QuestionGroup>> groupsByCode = groups.stream()
+            .collect(Collectors.groupingBy(group -> group.questions().getFirst().code()));
+
+        List<UserMemoryRule> valid = rules.stream()
+            .filter(rule -> rule != null && memoryById.containsKey(rule.memoryId()) && rule.code() != null && rule.value() != null)
+            .filter(rule -> !rule.broad()
+                || !namesAnyMerchant(memoryById.get(rule.memoryId()), groupsByCode.getOrDefault(rule.code(), List.of())))
+            .filter(rule -> groupsByCode.getOrDefault(rule.code(), List.of()).stream().anyMatch(group -> matches(rule, group)))
             .toList();
 
-        Map<MemoryRulesReply.Rule, List<QuestionGroup>> chosen = new LinkedHashMap<>();
+        Map<UserMemoryRule, List<QuestionGroup>> chosen = new LinkedHashMap<>();
         valid.forEach(rule -> chosen.put(rule, new ArrayList<>()));
         for (QuestionGroup group : groups) {
-            List<MemoryRulesReply.Rule> candidates = valid.stream().filter(rule -> matches(rule, group)).toList();
-            List<MemoryRulesReply.Rule> specific = candidates.stream().filter(rule -> rule.merchants() != null).toList();
-            List<MemoryRulesReply.Rule> tier = specific.isEmpty() ? candidates : specific;
-            Set<String> values = tier.stream().map(MemoryRulesReply.Rule::value).collect(Collectors.toSet());
+            List<UserMemoryRule> candidates = valid.stream().filter(rule -> matches(rule, group)).toList();
+            List<UserMemoryRule> specific = candidates.stream().filter(rule -> !rule.broad()).toList();
+            List<UserMemoryRule> tier = specific.isEmpty() ? candidates : specific;
+            Set<String> values = tier.stream().map(UserMemoryRule::value).collect(Collectors.toSet());
             if (values.size() == 1) {
                 chosen.get(tier.getFirst()).add(group);
             }
@@ -109,14 +107,65 @@ public class MemorySuggestionService {
         return chosen.entrySet().stream()
             .filter(entry -> !entry.getValue().isEmpty())
             .map(entry -> MemorySuggestion.of(memoryById.get(entry.getKey().memoryId()), entry.getKey().value(),
-                entry.getKey().merchants() == null, entry.getValue()))
+                entry.getKey().broad(), entry.getValue()))
             .toList();
     }
 
-    private static boolean matches(MemoryRulesReply.Rule rule, QuestionGroup group) {
+    private static boolean matches(UserMemoryRule rule, QuestionGroup group) {
         Question first = group.questions().getFirst();
-        return rule.code().equals(first.code())
-            && first.options().contains(rule.value())
-            && (rule.merchants() == null || rule.merchants().contains(first.transaction().merchantNorm()));
+        if (!rule.code().equals(first.code()) || !first.options().contains(rule.value())) {
+            return false;
+        }
+        if (rule.broad()) {
+            return true;
+        }
+        return group.questions().stream()
+            .allMatch(question -> matchesAnyKeyword(question.transaction(), rule.merchantKeywords()));
+    }
+
+    private static boolean matchesAnyKeyword(JudgmentRevision.JudgedTransaction tx, List<String> keywords) {
+        return keywords != null && keywords.stream().anyMatch(keyword -> matchesKeyword(tx, keyword));
+    }
+
+    static boolean matchesKeyword(JudgmentRevision.JudgedTransaction tx, String keyword) {
+        String kw = MemoryRules.norm(keyword).toLowerCase(Locale.ROOT);
+        if (kw.length() < MIN_KEYWORD_CHARS) {
+            return false;
+        }
+        String norm = MemoryRules.norm(tx.merchantNorm()).toLowerCase(Locale.ROOT);
+        String raw = MemoryRules.norm(tx.merchantRaw()).toLowerCase(Locale.ROOT);
+        if (ASCII_ALNUM.matcher(kw).matches()) {
+            // 짧은 영숫자 상호(CU, KT, GS25 등)가 'Focus' 같은 다른 영문 상호 일부에 걸리지 않게 ASCII 경계를 본다.
+            Pattern bounded = Pattern.compile("(?<![a-z0-9])" + Pattern.quote(kw) + "(?![a-z0-9])");
+            return bounded.matcher(norm).find() || bounded.matcher(raw).find();
+        }
+        return norm.contains(kw) || raw.contains(kw);
+    }
+
+    /** 기억의 문장(fact·quote)에 이 질문 코드의 특정 가맹점 이름이 직접 들어 있는지. 넓은 규칙 오적용 방어용이다. */
+    private static boolean namesAnyMerchant(UserMemory memory, List<QuestionGroup> codeGroups) {
+        String said = MemoryRules.norm(memory.fact() + " " + memory.quote()).toLowerCase(Locale.ROOT);
+        for (QuestionGroup group : codeGroups) {
+            for (Question question : group.questions()) {
+                JudgmentRevision.JudgedTransaction tx = question.transaction();
+                String category = MemoryRules.norm(tx.merchantCategory()).toLowerCase(Locale.ROOT);
+                if (mentionsMerchant(said, tx.merchantNorm(), category)
+                    || mentionsMerchant(said, tx.merchantRaw(), category)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean mentionsMerchant(String said, String merchantName, String category) {
+        String name = MemoryRules.norm(merchantName).toLowerCase(Locale.ROOT);
+        if (name.length() < MIN_KEYWORD_CHARS || name.equals(category)) {
+            return false;
+        }
+        if (ASCII_ALNUM.matcher(name).matches()) {
+            return Pattern.compile("(?<![a-z0-9])" + Pattern.quote(name) + "(?![a-z0-9])").matcher(said).find();
+        }
+        return said.contains(name);
     }
 }

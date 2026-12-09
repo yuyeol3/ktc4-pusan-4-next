@@ -126,6 +126,25 @@ def run_turn(message: str, history: list[dict], context: dict, auth: str | None,
             "tokens": tokens[0]}
 
 
+def effective_tokens(usage) -> int:
+    """실효 토큰. 프롬프트 캐싱(cached_tokens)은 실제 과금이 약 1/10 이라 10%만 반영한다.
+
+    prompt_tokens_details 가 없는 응답은 total_tokens 를 그대로 쓴다.
+    """
+    if not usage:
+        return 0
+    total = getattr(usage, "total_tokens", 0) or 0
+    details = getattr(usage, "prompt_tokens_details", None)
+    cached = (getattr(details, "cached_tokens", None) or 0) if details else 0
+    if cached <= 0:
+        return total
+    prompt = getattr(usage, "prompt_tokens", None)
+    completion = getattr(usage, "completion_tokens", None)
+    if prompt is None or completion is None:
+        return max(0, total - cached + cached // 10)
+    return max(0, prompt - cached) + (cached // 10) + completion
+
+
 def recent(history: list[dict]) -> list[dict]:
     """최근 메시지부터 HISTORY_CHARS 안에 드는 만큼만 남긴다. 넘는 메시지 하나는 자르지 않고 그 앞까지 뺀다."""
     kept, size = [], 0
@@ -164,7 +183,7 @@ def _turn(message: str, history: list[dict], context: dict, backend, api: OpenAI
         res = api.chat.completions.create(model=model, messages=messages, tools=specs, name="assistant", timeout=remaining,
                                           tool_choice="none" if rounds >= MAX_ROUNDS else "auto", **sampling())
         usage = getattr(res, "usage", None)
-        tokens[0] += usage.total_tokens if usage else 0
+        tokens[0] += effective_tokens(usage)
         msg = res.choices[0].message
         if msg.tool_calls and rounds < MAX_ROUNDS:
             rounds += 1

@@ -31,6 +31,9 @@ class UserMemoryEntity {
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
 
+    @Column(name = "rules_compiled_at")
+    private OffsetDateTime rulesCompiledAt;
+
     protected UserMemoryEntity() {
     }
 
@@ -47,10 +50,23 @@ class UserMemoryEntity {
         this.fact = fact;
         this.quote = quote;
         this.updatedAt = now;
+        this.rulesCompiledAt = null;
+    }
+
+    void markCompiled(OffsetDateTime now) {
+        this.rulesCompiledAt = now;
+    }
+
+    UUID id() {
+        return id;
     }
 
     String fact() {
         return fact;
+    }
+
+    OffsetDateTime updatedAt() {
+        return updatedAt;
     }
 
     UserMemory toDomain() {

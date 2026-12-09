@@ -77,46 +77,44 @@ def assistant_chat(req: ChatRequest, authorization: str | None = Header(None)):
     return {k: out[k] for k in ("answer", "proposals", "memory", "traceId", "tokens")}
 
 
-class RuleMemory(BaseModel):
+class CompileMemory(BaseModel):
     id: str = Field(pattern=ID)
     fact: str = Field(max_length=100)
     quote: str = Field(max_length=1000)
 
 
-class RuleMerchant(BaseModel):
-    merchantNorm: str = Field(max_length=200)
-    merchantRaw: str = Field(max_length=200)
-
-
-class RuleQuestion(BaseModel):
+class CompileQuestion(BaseModel):
     code: str = Field(max_length=64)
+    categories: list[str] = Field(default_factory=list, max_length=20)
     factType: str = Field(max_length=50)
     questionText: str = Field(max_length=300)
     options: list[str] = Field(min_length=1, max_length=10)
-    merchants: list[RuleMerchant] = Field(max_length=5000)
 
 
-class RulesRequest(BaseModel):
-    memories: list[RuleMemory] = Field(max_length=20)
-    questions: list[RuleQuestion] = Field(max_length=100)
+class CompileRequest(BaseModel):
+    memories: list[CompileMemory] = Field(max_length=20)
+    questions: list[CompileQuestion] = Field(max_length=100)
 
 
-@app.post("/memory/rules")
-def memory_rules(req: RulesRequest):
-    """내부 전용. 기억을 남은 질문에 적용하는 규칙(agent-secretary.md 3.2). 백엔드가 소유권과 한도를 확인하고 부른다.
+@app.post("/memory/compile")
+def memory_compile(req: CompileRequest):
+    """내부 전용. 기억을 질문 적용 규칙으로 컴파일한다(agent-secretary.md 3.2).
 
-    LLM 이 실패하면 규칙 없이 돌려준다. 질문 화면은 기억 없이도 그대로 쓸 수 있어야 한다(QR-4).
+    기억이 저장·수정될 때 한 번만 부른다. 실패하면 503 을 돌려줘 백엔드가 미컴파일 상태를 유지하게 한다.
     """
     if not assistant_slots.acquire(blocking=False):
         raise HTTPException(status_code=429, detail="ASSISTANT_BUSY", headers={"Retry-After": "5"})
     try:
-        found, tokens = memory.rules([m.model_dump() for m in req.memories], [q.model_dump() for q in req.questions])
+        found, tokens, billable = memory.compile_rules(
+            [m.model_dump() for m in req.memories],
+            [q.model_dump() for q in req.questions],
+        )
     except Exception:
-        logging.getLogger(__name__).exception("memory rules failed")
-        found, tokens = [], 0
+        logging.getLogger(__name__).exception("memory compile failed")
+        raise HTTPException(status_code=503, detail="MEMORY_COMPILE_UNAVAILABLE") from None
     finally:
         assistant_slots.release()
-    return {"rules": found, "tokens": tokens}
+    return {"rules": found, "tokens": tokens, "billable": billable}
 
 
 class MerchantItem(BaseModel):
