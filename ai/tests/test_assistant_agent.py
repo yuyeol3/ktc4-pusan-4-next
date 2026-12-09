@@ -166,6 +166,20 @@ def test_턴에서_쓴_토큰_합을_돌려준다():
     assert run(api, "질문은 어디서 답해?")["tokens"] == 1500
 
 
+def test_프롬프트_캐시된_토큰은_실제_비용_비율에_맞춰_10퍼센트만_센다():
+    cached_reply = reply("안녕하세요.")
+    cached_reply.usage = SimpleNamespace(
+        prompt_tokens=3169,
+        completion_tokens=26,
+        total_tokens=3195,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=3160),
+    )
+    api = FakeAPI(cached_reply)
+
+    # 비캐시 입력(9) + 캐시 입력 10%(316) + 출력(26) = 351
+    assert run(api, "안녕")["tokens"] == 351
+
+
 def test_대화_기록은_최근_것부터_정해진_글자_수까지만_보낸다():
     history = [{"role": "user" if i % 2 == 0 else "assistant", "content": str(i) * 2000} for i in range(5)]
     api = FakeAPI(reply("안내드리겠습니다."))

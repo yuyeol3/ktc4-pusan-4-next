@@ -62,6 +62,7 @@ class ApiContractIntegrationTest {
         "GET /api/v1/transactions/{transactionId}",
         "POST /api/v1/transactions/{transactionId}/include",
         "POST /api/v1/transactions/{transactionId}/exclude",
+        "PUT /api/v1/transactions/{transactionId}/category",
         "GET /api/v1/classification-reviews",
         "POST /api/v1/classification-responses",
         "POST /api/v1/judgment-runs",

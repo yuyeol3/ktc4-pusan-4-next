@@ -420,6 +420,14 @@ export function Questions() {
   const fromMemory = openMemorySuggestions(memoryQ.data ?? [], answeredKeys);
   /** 넓은 규칙(그 질문 종류 전체)은 사용자가 직접 골라야 들어간다 */
   const memoryChosen = fromMemory.filter((item) => memoryPicked[memorySuggestionKey(item)] ?? !item.broad);
+  const allMemoryChosen = fromMemory.length > 0 && memoryChosen.length === fromMemory.length;
+  const toggleAllMemory = () => {
+    const next = !allMemoryChosen;
+    setMemoryPicked((prev) => ({
+      ...prev,
+      ...Object.fromEntries(fromMemory.map((item) => [memorySuggestionKey(item), next]))
+    }));
+  };
 
   // 고른 기억의 모든 그룹을 묶음 응답 API 한 번으로 보낸다. 근거 문장은 서버가 기억에서 옮겨 둔다 (api.md 3.10 묶음 응답)
   const applyMemory = async () => {
@@ -690,7 +698,20 @@ export function Questions() {
 
         {(fromMemory.length > 0 || lastFilled) &&
         <section className="mt-6 rounded-2xl border border-line p-5">
-            <h2 className="text-body font-bold text-ink">말씀하신 내용으로 채울 수 있는 답</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-body font-bold text-ink">말씀하신 내용으로 채울 수 있는 답</h2>
+              {fromMemory.length > 0 &&
+            <Button
+              variant="ghost"
+              size="sm"
+              className="whitespace-nowrap"
+              disabled={locked}
+              onClick={toggleAllMemory}>
+
+                  {allMemoryChosen ? '전체 해제' : '전체 선택'}
+                </Button>
+            }
+            </div>
             <p className="mt-1 text-small text-ink2">Really 에게 말씀하신 사실입니다. 맞는 것만 골라 적용하세요.</p>
             {fromMemory.length > 0 &&
           <ul className="mt-3 space-y-3">

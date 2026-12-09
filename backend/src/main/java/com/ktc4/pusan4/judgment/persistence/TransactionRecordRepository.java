@@ -42,6 +42,22 @@ public interface TransactionRecordRepository
         """)
     List<TransactionRecordEntity> findAllByIdForUpdate(@Param("transactionIds") Collection<UUID> transactionIds);
 
+    /** 같은 업로드의 같은 가맹점(merchantNorm) 거래를 한 번에 잠근다. 카테고리 일괄 수정용. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        select transaction
+        from TransactionRecordEntity transaction
+        where transaction.batchId = :batchId
+          and transaction.userId = :userId
+          and transaction.merchantNorm = :merchantNorm
+        order by transaction.id
+        """)
+    List<TransactionRecordEntity> findByBatchIdAndUserIdAndMerchantNormForUpdate(
+        @Param("batchId") UUID batchId,
+        @Param("userId") UUID userId,
+        @Param("merchantNorm") String merchantNorm
+    );
+
     @Query("select transaction.currentJudgmentId from TransactionRecordEntity transaction where transaction.id = :transactionId")
     Optional<UUID> findCurrentJudgmentId(@Param("transactionId") UUID transactionId);
 

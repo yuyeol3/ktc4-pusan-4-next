@@ -1,9 +1,11 @@
 package com.ktc4.pusan4.integration;
 
 import com.ktc4.pusan4.merchant.api.ClassificationReviewStatus;
+import com.ktc4.pusan4.shared.api.ApiException;
 import com.ktc4.pusan4.transaction.api.CardIssuer;
 import com.ktc4.pusan4.transaction.api.SourceStatus;
 import com.ktc4.pusan4.transaction.api.SourceType;
+import com.ktc4.pusan4.transaction.domain.CategoryChangeResult;
 import com.ktc4.pusan4.transaction.domain.ClassificationReviewGroup;
 import com.ktc4.pusan4.transaction.domain.ClassificationReviewItem;
 import com.ktc4.pusan4.transaction.domain.ClassificationReviewResult;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 분류 확인 목록 (api.md 3.5, docs/backend_api_plan.md B8). 테스트마다 사용자를 새로 만든다.
@@ -137,6 +140,57 @@ class ClassificationReviewIntegrationTest {
         // 다시 포함하면 돌아온다
         setInclusion(userId, "k-2", "INCLUDED");
         assertThat(reviewService.list(userId, batchId, null, 0, 20).unresolvedCount()).isEqualTo(3);
+    }
+
+    @Test
+    void change_category_updates_single_or_same_merchant_transactions_and_skips_unchanged() {
+        UUID userId = newUser();
+        UUID otherUser = newUser();
+        upload(userId, "hash-cat-change",
+            tx("c-1", "2026-01-05", "스타벅스 센텀점", 5_000L),
+            tx("c-2", "2026-01-06", "스타벅스 서면점", 6_000L),
+            tx("c-3", "2026-01-07", "교보문고", 20_000L));
+        UUID firstId = idOf(userId, "c-1");
+        UUID secondId = idOf(userId, "c-2");
+        UUID thirdId = idOf(userId, "c-3");
+
+        // 1) 단건 변경: c-1 만 사무용품으로 바뀌고 c-2 와 개인 사전은 그대로다
+        CategoryChangeResult single = reviewService.changeCategory(userId, firstId, "사무용품", false);
+        assertThat(single).isEqualTo(new CategoryChangeResult(1, "사무용품", 0));
+        assertThat(categoryOf(firstId)).isEqualTo("사무용품");
+        assertThat(categoryOf(secondId)).isEqualTo("카페");
+        assertThat(personalDictCount(userId, normOf(userId, "c-1"))).isZero();
+
+        // 2) 같은 카테고리로 단건 재요청: 미변경 건은 건너뛴다(updatedCount=0)
+        assertThat(reviewService.changeCategory(userId, firstId, "사무용품", false))
+            .isEqualTo(new CategoryChangeResult(0, "사무용품", 0));
+
+        // 3) 같은 가맹점 일괄 변경: 이미 사무용품인 c-1 은 건너뛰고 c-2(1건)만 바뀌며 개인 사전에 저장된다
+        CategoryChangeResult bulk = reviewService.changeCategory(userId, firstId, "사무용품", true);
+        assertThat(bulk).isEqualTo(new CategoryChangeResult(1, "사무용품", 0));
+        assertThat(categoryOf(secondId)).isEqualTo("사무용품");
+        assertThat(categoryOf(thirdId)).isEqualTo("도서");
+        assertThat(personalDictCount(userId, normOf(userId, "c-1"))).isEqualTo(1);
+
+        // 4) 남의 거래는 404, 미분류는 422
+        assertThatThrownBy(() -> reviewService.changeCategory(otherUser, firstId, "카페", false))
+            .isInstanceOf(ApiException.class)
+            .extracting(e -> ((ApiException) e).getCode()).isEqualTo("TRANSACTION_NOT_FOUND");
+        assertThatThrownBy(() -> reviewService.changeCategory(userId, firstId, "미분류", false))
+            .isInstanceOf(ApiException.class)
+            .extracting(e -> ((ApiException) e).getCode()).isEqualTo("UNCLASSIFIED_CATEGORY_NOT_ALLOWED");
+    }
+
+    private String categoryOf(UUID transactionId) {
+        return jdbcTemplate.queryForObject(
+            "select merchant_category from transaction where id = ?", String.class, transactionId);
+    }
+
+    private int personalDictCount(UUID userId, String merchantNorm) {
+        Integer count = jdbcTemplate.queryForObject(
+            "select count(*) from merchant_dict where user_id = ? and pattern = ?",
+            Integer.class, userId, merchantNorm);
+        return count == null ? 0 : count;
     }
 
     private void setInclusion(UUID userId, String naturalKey, String inclusion) {

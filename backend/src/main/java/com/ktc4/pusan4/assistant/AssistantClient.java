@@ -46,10 +46,10 @@ class AssistantClient {
         }
     }
 
-    /** 기억 적용 규칙. 사용자 토큰은 넘기지 않는다. AI 서버는 이 요청으로 백엔드를 부르지 않는다. */
-    MemoryRulesReply memoryRules(MemoryRulesRequest request) {
+    /** 기억을 저장·수정 시점에 질문 적용 규칙으로 컴파일한다. 사용자 토큰과 거래 데이터는 넘기지 않는다. */
+    MemoryCompileReply compileMemoryRules(MemoryCompileRequest request) {
         try {
-            return restClient.post().uri("/memory/rules").body(request).retrieve().body(MemoryRulesReply.class);
+            return restClient.post().uri("/memory/compile").body(request).retrieve().body(MemoryCompileReply.class);
         } catch (RestClientException e) {
             throw AssistantErrors.unavailable();
         }

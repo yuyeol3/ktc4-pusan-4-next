@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -21,7 +22,15 @@ public final class RuleSet {
     private final Map<Gate, List<RuleCard>> rulesByGate;
     private final Set<String> statuteIds;
     private final Map<String, PreviousAnswer> previousAnswers;
+    private final List<CompilableQuestion> compilableQuestions;
     private final Map<String, String> accountLabels;
+
+    /** 기억 규칙 컴파일에 쓰는 질문 정의와 해당 규칙 카드의 카테고리 목록. */
+    public record CompilableQuestion(QuestionSpec question, List<String> categories) {
+        public CompilableQuestion {
+            categories = categories == null ? List.of() : List.copyOf(categories);
+        }
+    }
 
     public RuleSet(List<RuleCard> rules) {
         this(rules, Map.of());
@@ -49,6 +58,14 @@ public final class RuleSet {
             }
         });
         previousAnswers = Map.copyOf(byCode);
+        Map<String, CompilableQuestion> compilable = new LinkedHashMap<>();
+        rules.stream()
+            .filter(card -> card.verdict() != Verdict.UNAVAILABLE)
+            .flatMap(card -> card.questions().stream()
+                .map(question -> new CompilableQuestion(question, card.match().categories())))
+            .sorted(Comparator.comparing(item -> item.question().code()))
+            .forEach(item -> compilable.putIfAbsent(item.question().code(), item));
+        compilableQuestions = List.copyOf(compilable.values());
         this.accountLabels = Map.copyOf(accountLabels);
     }
 
@@ -67,6 +84,13 @@ public final class RuleSet {
      */
     public PreviousAnswer previousAnswer(String questionCode) {
         return previousAnswers.getOrDefault(questionCode, PreviousAnswer.NONE);
+    }
+
+    /**
+     * 소명 대기(불가 추정) 카드가 아닌 규칙 카드의 질문 정의. 기억을 저장 시점에 질문 적용 규칙으로 컴파일할 때 쓴다.
+     */
+    public List<CompilableQuestion> compilableQuestions() {
+        return compilableQuestions;
     }
 
     /**

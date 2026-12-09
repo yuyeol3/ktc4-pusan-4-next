@@ -250,6 +250,19 @@ export type TransactionSummary = Pick<
 /** include·exclude 응답. 거래 전체가 아니라 바뀐 상태만 온다 */
 export type TransactionInclusion = Pick<Transaction, 'id' | 'userInclusion' | 'effectiveStatus'>;
 
+export interface TransactionCategoryRequest {
+  /** 「미분류」는 제출할 수 없다 */
+  merchantCategory: string;
+  /** true 이면 이 업로드의 같은 가맹점(merchantNorm) 거래 전부를 함께 바꾸고 개인 가맹점 사전에도 저장한다 */
+  applyToSameMerchant: boolean;
+}
+
+export interface TransactionCategoryResult {
+  updatedCount: number;
+  merchantCategory: string;
+  judgedCount: number;
+}
+
 // ── 3.5 가맹점 분류 확인 ────────────────────────────
 
 export interface ClassificationReview {

@@ -2,11 +2,14 @@ package com.ktc4.pusan4.assistant;
 
 import com.ktc4.pusan4.assistant.api.ChatRequest;
 import com.ktc4.pusan4.assistant.api.ChatResponse;
+import com.ktc4.pusan4.memory.domain.MemoryOperation;
+import com.ktc4.pusan4.memory.domain.MemoryUpdate;
 import com.ktc4.pusan4.memory.persistence.UserMemoryService;
 import com.ktc4.pusan4.transaction.persistence.TransactionService;
 import com.ktc4.pusan4.transaction.persistence.UploadBatchService;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -23,6 +26,7 @@ public class AssistantRelayService {
     private final AssistantTokenBudget tokenBudget;
     private final AssistantClient client;
     private final UserMemoryService memoryService;
+    private final MemoryRuleCompiler ruleCompiler;
 
     AssistantRelayService(
         UploadBatchService batchService,
@@ -30,7 +34,8 @@ public class AssistantRelayService {
         AssistantRateLimiter rateLimiter,
         AssistantTokenBudget tokenBudget,
         AssistantClient client,
-        UserMemoryService memoryService
+        UserMemoryService memoryService,
+        MemoryRuleCompiler ruleCompiler
     ) {
         this.batchService = batchService;
         this.transactionService = transactionService;
@@ -38,6 +43,7 @@ public class AssistantRelayService {
         this.tokenBudget = tokenBudget;
         this.client = client;
         this.memoryService = memoryService;
+        this.ruleCompiler = ruleCompiler;
     }
 
     public ChatResponse chat(UUID userId, String authorization, ChatRequest request) {
@@ -54,8 +60,16 @@ public class AssistantRelayService {
             AssistantClient.Reply reply = client.chat(authorization, AiChatRequest.of(request, memoryService.list(userId)));
             tokenBudget.record(userId, reply.usedTokens());
             // 기억 작업의 인용은 이번 턴 메시지와 대조한다. 대화 기록은 브라우저가 고쳐 보낼 수 있다.
-            return new ChatResponse(reply.answer(), reply.proposals(), reply.traceId(),
-                memoryService.apply(userId, request.message(), reply.memory()));
+            List<MemoryUpdate> updates = memoryService.apply(userId, request.message(), reply.memory());
+            List<UUID> changedIds = updates.stream()
+                .filter(update -> update.op() == MemoryOperation.Op.ADD || update.op() == MemoryOperation.Op.UPDATE)
+                .map(MemoryUpdate::id)
+                .distinct()
+                .toList();
+            if (!changedIds.isEmpty()) {
+                ruleCompiler.compile(userId, memoryService.listByIds(userId, changedIds));
+            }
+            return new ChatResponse(reply.answer(), reply.proposals(), reply.traceId(), updates);
         }
     }
 }

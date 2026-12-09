@@ -9,7 +9,8 @@ import { JudgmentDetailPanel, type PanelCommand } from './JudgmentDetailPanel';
 const { api } = vi.hoisted(() => ({
   api: {
     judgments: { list: vi.fn() },
-    questions: { list: vi.fn() }
+    questions: { list: vi.fn() },
+    transactions: { changeCategory: vi.fn() }
   }
 }));
 
@@ -50,11 +51,11 @@ const judgment = {
 let container: HTMLDivElement;
 let root: Root;
 
-const render = async (props: {command?: PanelCommand | null;onCommandDone?: () => void;focusKey?: number;}) => {
+  const render = async (props: {command?: PanelCommand | null;onCommandDone?: () => void;focusKey?: number;onChanged?: () => void;}) => {
   await act(async () => {
     root.render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <JudgmentDetailPanel judgment={judgment} onChanged={() => undefined} onExcluded={() => undefined} {...props} />
+        <JudgmentDetailPanel judgment={judgment} onChanged={props.onChanged ?? (() => undefined)} onExcluded={() => undefined} {...props} />
       </MemoryRouter>
     );
   });
@@ -95,5 +96,32 @@ describe('결과 표의 단축키가 패널에 시키는 일', () => {
     await render({ focusKey: 0 });
     expect(document.activeElement).toBe(before);
     before.remove();
+  });
+
+  it('카테고리 변경 폼에서 새 카테고리와 같은 가맹점 일괄 적용을 선택해 저장할 수 있다', async () => {
+    const changed = vi.fn();
+    api.transactions.changeCategory.mockResolvedValue({ updatedCount: 3, merchantCategory: '사무용품', judgedCount: 3 });
+    await render({ onChanged: changed });
+
+    const openBtn = [...container.querySelectorAll('button')].find((el) => el.textContent === '카테고리 변경') as HTMLButtonElement;
+    await act(async () => openBtn.click());
+
+    const select = container.querySelector('select[aria-label="새 카테고리"]') as HTMLSelectElement;
+    const checkbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    await act(async () => {
+      select.value = '사무용품';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      checkbox.click();
+    });
+
+    const saveBtn = [...container.querySelectorAll('button')].find((el) => el.textContent === '변경') as HTMLButtonElement;
+    await act(async () => saveBtn.click());
+
+    expect(api.transactions.changeCategory).toHaveBeenCalledWith('t1', {
+      merchantCategory: '사무용품',
+      applyToSameMerchant: true
+    });
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('카테고리를 사무용품으로 바꾸고 3건을 다시 판정했습니다.');
   });
 });

@@ -110,16 +110,19 @@ def agent_run(api, message):
     return agent.run_turn(message, [], context, "Bearer t", backend=FakeBackend(), api=api, memories=MEMORIES)
 
 
-# ── 질문 채우기 규칙 ──
+# ── 질문 채우기 규칙 컴파일 ──
 
 RULE_MEMORIES = [
     {"id": "0199aa11-0000-7000-8000-000000000001", "fact": "스타벅스 센텀점은 거래처 미팅용", "quote": SAID},
     {"id": "0199aa11-0000-7000-8000-000000000002", "fact": "카페는 보통 혼자 작업하러 감", "quote": "카페는 보통 혼자 작업하러 가"},
 ]
-CAFE = {"code": "CAFE_PURPOSE", "factType": "CAFE_PURPOSE", "questionText": "카페 결제의 용도는 무엇입니까?",
-        "options": ["업무미팅", "혼자 작업", "개인"],
-        "merchants": [{"merchantNorm": "스타벅스 센텀점", "merchantRaw": "스타벅스 센텀점"},
-                      {"merchantNorm": "컴포즈커피", "merchantRaw": "컴포즈커피 해운대"}]}
+CAFE = {
+    "code": "CAFE_PURPOSE",
+    "categories": ["카페"],
+    "factType": "용도",
+    "questionText": "이 카페 결제는 어떤 용도였나요?",
+    "options": ["업무미팅", "혼자 작업", "개인"],
+}
 
 
 def text(content: str):
@@ -128,50 +131,69 @@ def text(content: str):
 
 
 def test_규칙은_번호로만_받아_실제_기억과_질문으로_바꾼다():
-    api = FakeAPI(text("m1 | q1 | 1 | r1\nm2 | q1 | 2 | *"))
+    api = FakeAPI(text("m1 | q1 | 1 | 스타벅스 센텀점\nm2 | q1 | 2 | *"))
 
-    rules, tokens = memory.rules(RULE_MEMORIES, [CAFE], api=api)
+    rules, tokens, billable = memory.compile_rules(RULE_MEMORIES, [CAFE], api=api)
 
     assert rules == [
-        {"memoryId": RULE_MEMORIES[0]["id"], "code": "CAFE_PURPOSE", "value": "업무미팅", "merchants": ["스타벅스 센텀점"]},
-        {"memoryId": RULE_MEMORIES[1]["id"], "code": "CAFE_PURPOSE", "value": "혼자 작업", "merchants": None},
+        {"memoryId": RULE_MEMORIES[0]["id"], "code": "CAFE_PURPOSE", "value": "업무미팅", "merchantKeywords": ["스타벅스 센텀점"]},
+        {"memoryId": RULE_MEMORIES[1]["id"], "code": "CAFE_PURPOSE", "value": "혼자 작업", "merchantKeywords": None},
     ]
-    assert tokens == 321
+    assert tokens == 321 and billable is True
     prompt = api.requests[0]["messages"][1]["content"]
-    # 기억에 이름이 나온 가맹점을 먼저 보이고, 기억 id 는 보내지 않는다
-    assert "r1 스타벅스 센텀점, r2 컴포즈커피 해운대" in prompt
-    assert RULE_MEMORIES[0]["id"] not in prompt
+    assert "[카테고리: 카페]" in prompt and RULE_MEMORIES[0]["id"] not in prompt
 
 
-def test_이름이_맞지_않는_별칭이면_모델이_고른_가맹점을_받는다():
+def test_업종_이름만_키워드로_나오면_넓은_규칙으로_정규화한다():
+    rules, _, _ = memory.compile_rules([RULE_MEMORIES[1]], [CAFE], api=FakeAPI(text("m1 | q1 | 2 | 카페")))
+
+    assert rules == [
+        {"memoryId": RULE_MEMORIES[1]["id"], "code": "CAFE_PURPOSE", "value": "혼자 작업", "merchantKeywords": None}
+    ]
+
+
+def test_별칭_키워드는_사용자_말의_이름과_함께_있으면_통과한다():
     korail = {"id": "0199aa11-0000-7000-8000-000000000003", "fact": "코레일은 전부 강의 출장", "quote": "코레일은 전부 강의 출장이야"}
-    transport = {"code": "TRANSPORT_PURPOSE", "factType": "용도", "questionText": "이 교통비는 어떤 용도였나요?",
-                 "options": ["출장", "개인"], "merchants": [{"merchantNorm": "한국철도공사", "merchantRaw": "한국철도공사"},
-                                                           {"merchantNorm": "카카오T", "merchantRaw": "카카오T"}]}
+    transport = {"code": "TRAVEL_PURPOSE", "factType": "용도", "questionText": "이 교통비는 업무 목적이었나요?",
+                 "options": ["업무 출장", "개인"]}
 
-    rules, _ = memory.rules([korail], [transport], api=FakeAPI(text("m1 | q1 | 1 | r1")))
+    rules, _, _ = memory.compile_rules([korail], [transport], api=FakeAPI(text("m1 | q1 | 1 | 코레일;한국철도공사;코레일")))
 
-    assert rules == [{"memoryId": korail["id"], "code": "TRANSPORT_PURPOSE", "value": "출장", "merchants": ["한국철도공사"]}]
+    assert rules == [
+        {"memoryId": korail["id"], "code": "TRAVEL_PURPOSE", "value": "업무 출장", "merchantKeywords": ["코레일", "한국철도공사"]}
+    ]
+
+
+def test_별도_무료_모델을_설정하면_그_모델을_쓰고_유료_한도에서_뺀다(monkeypatch):
+    monkeypatch.setattr(memory.settings, "memory_rules_model", "pickle-general")
+    monkeypatch.setattr(memory.settings, "memory_rules_reasoning_effort", None)
+    api = FakeAPI(text("m1 | q1 | 1 | 스타벅스 센텀점"))
+
+    rules, tokens, billable = memory.compile_rules([RULE_MEMORIES[0]], [CAFE], api=api)
+
+    assert len(rules) == 1 and tokens == 321 and billable is False
+    assert api.requests[0]["model"] == "pickle-general"
+    assert "reasoning_effort" not in api.requests[0]
 
 
 @pytest.mark.parametrize("line", [
-    "m1 | q1 | 1 | *",       # 가맹점을 말한 기억을 종류 전체로 넓힌다
-    "m1 | q1 | 1 | r1;r2",   # 이름을 말한 기억이 다른 가맹점까지 집는다
-    "m3 | q1 | 1 | r1",      # 없는 기억
-    "m1 | q2 | 1 | r1",      # 없는 질문
-    "m1 | q1 | 4 | r1",      # 없는 선택지
-    "m1 | q1 | 1 | r9",      # 보이지 않은 가맹점
-    "m1 은 q1 에 업무미팅",    # 형식이 다르다
+    "m1 | q1 | 1 | 컴포즈커피",   # 사용자의 말에 없는 엉뚱한 가맹점만 나열
+    "m1 | q1 | 1 | 가",          # 한 글자 키워드
+    "m3 | q1 | 1 | 스타벅스",     # 없는 기억
+    "m1 | q2 | 1 | 스타벅스",     # 없는 질문
+    "m1 | q1 | 4 | 스타벅스",     # 없는 선택지
+    "m1 은 q1 에 업무미팅",       # 형식이 다르다
+    "없음",
 ])
 def test_근거가_맞지_않는_규칙은_버린다(line):
-    assert memory.rules(RULE_MEMORIES, [CAFE], api=FakeAPI(text(line)))[0] == []
+    assert memory.compile_rules(RULE_MEMORIES, [CAFE], api=FakeAPI(text(line)))[0] == []
 
 
 def test_기억이나_질문이_없으면_모델을_부르지_않는다():
     api = FakeAPI()
 
-    assert memory.rules([], [CAFE], api=api) == ([], 0)
-    assert memory.rules(RULE_MEMORIES, [], api=api) == ([], 0)
+    assert memory.compile_rules([], [CAFE], api=api) == ([], 0, False)
+    assert memory.compile_rules(RULE_MEMORIES, [], api=api) == ([], 0, False)
     assert api.requests == []
 
 
@@ -205,11 +227,11 @@ def test_지시문에_실을_수_없는_기억은_422(bad):
     assert client.post("/assistant/chat", json={"message": "안녕", "memories": bad}).status_code == 422
 
 
-def test_규칙_요청이_실패해도_빈_규칙으로_답한다(monkeypatch):
+def test_규칙_컴파일이_실패하면_503으로_미컴파일_상태를_유지하게_한다(monkeypatch):
     def boom(*_):
         raise RuntimeError("gateway down")
 
-    monkeypatch.setattr(main.memory, "rules", boom)
-    res = client.post("/memory/rules", json={"memories": RULE_MEMORIES, "questions": [CAFE]})
+    monkeypatch.setattr(main.memory, "compile_rules", boom)
+    res = client.post("/memory/compile", json={"memories": RULE_MEMORIES, "questions": [CAFE]})
 
-    assert res.status_code == 200 and res.json() == {"rules": [], "tokens": 0}
+    assert res.status_code == 503 and res.json()["detail"] == "MEMORY_COMPILE_UNAVAILABLE"

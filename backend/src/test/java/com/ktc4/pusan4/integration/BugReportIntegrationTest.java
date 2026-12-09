@@ -27,8 +27,10 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -83,7 +85,7 @@ class BugReportIntegrationTest {
 
         // then: 받는 곳은 팀 메일, 본문에는 사용자 id 와 화면 정보만 있고 이메일 주소는 없다
         ArgumentCaptor<SimpleMailMessage> sent = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mailSender).send(sent.capture());
+        verify(mailSender, timeout(5_000)).send(sent.capture());
         SimpleMailMessage mail = sent.getValue();
         assertThat(mail.getTo()).containsExactly("team@example.com");
         assertThat(mail.getFrom()).isEqualTo("team@example.com");
@@ -101,7 +103,7 @@ class BugReportIntegrationTest {
             """).andExpect(status().isAccepted());
 
         ArgumentCaptor<SimpleMailMessage> sent = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mailSender).send(sent.capture());
+        verify(mailSender, timeout(5_000)).send(sent.capture());
         assertThat(sent.getValue().getSubject()).isEqualTo("[PreeT 버그 신고] 첫 줄");
     }
 
@@ -126,12 +128,29 @@ class BugReportIntegrationTest {
     }
 
     @Test
-    void mail_failure_returns_send_failed() throws Exception {
+    void mail_failure_still_accepts_and_refunds_hourly_count() throws Exception {
         doThrow(new MailSendException("SMTP 장애")).when(mailSender).send(any(SimpleMailMessage.class));
 
+        report(REPORT).andExpect(status().isAccepted());
+        verify(mailSender, timeout(5_000)).send(any(SimpleMailMessage.class));
+        // 비동기 스레드의 환불(Redis decrement/delete) 완료까지 잠깐 기다린다.
+        long deadline = System.nanoTime() + 2_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            Set<String> keys = redis.keys("bug-report:*");
+            if (keys == null || keys.isEmpty()) {
+                break;
+            }
+            Thread.sleep(20);
+        }
+
+        // 실패한 건의 시간당 횟수가 환불돼 이후 5건까지 정상 접수된다.
+        doNothing().when(mailSender).send(any(SimpleMailMessage.class));
+        for (int i = 0; i < 5; i++) {
+            report(REPORT).andExpect(status().isAccepted());
+        }
         report(REPORT)
-            .andExpect(status().isBadGateway())
-            .andExpect(jsonPath("$.code").value("BUG_REPORT_SEND_FAILED"));
+            .andExpect(status().isTooManyRequests())
+            .andExpect(jsonPath("$.code").value("BUG_REPORT_RATE_LIMITED"));
     }
 
     @Test

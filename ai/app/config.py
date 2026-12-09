@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     assistant_base_url: str | None = None
     assistant_api_key: str | None = None
     assistant_reasoning_effort: str | None = None
+    # 기억 규칙 컴파일(/memory/compile). 비우면 ASSISTANT_* 로 폴백한다. pickle 에서는 무료 자체 서빙 모델(pickle-general)을 쓴다.
+    memory_rules_model: str | None = None
+    memory_rules_base_url: str | None = None
+    memory_rules_api_key: str | None = None
+    memory_rules_reasoning_effort: str | None = None
     # 가맹점 업종 분류(/v1/decisions). AGENT_*·ASSISTANT_* 와 따로 둔다. 키나 주소가 없으면 503 으로 답한다.
     # 주소는 게이트웨이 base URL 이다. 끝의 /v1 은 있어도 없어도 된다.
     classify_api_key: str | None = None
