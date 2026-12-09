@@ -28,6 +28,19 @@ interface ClassificationReviewRepository
     @Query("select review from ClassificationReviewEntity review where review.id in :reviewIds")
     List<ClassificationReviewEntity> findAllForUpdate(@Param("reviewIds") Collection<UUID> reviewIds);
 
+    /** 카테고리 변경 대상 거래 중 아직 PENDING 인 분류 확인 요청을 한 번에 잠근다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        select review
+        from ClassificationReviewEntity review
+        where review.transactionId in :transactionIds
+          and review.status = 'PENDING'
+        order by review.id
+        """)
+    List<ClassificationReviewEntity> findPendingByTransactionIdsForUpdate(
+        @Param("transactionIds") Collection<UUID> transactionIds
+    );
+
     /**
      * batch 의 가장 최근 완료 run 이 쓴 문진 버전 (api.md 3.5 판정 처리). 판정 결과를 남긴 run 만 센다.
      * 판정 실행 엔티티가 트랙 A(#127)에 있어 여기 둔다. 두 스택이 develop 에 들어가면 JudgmentRunRepository 로 옮긴다.

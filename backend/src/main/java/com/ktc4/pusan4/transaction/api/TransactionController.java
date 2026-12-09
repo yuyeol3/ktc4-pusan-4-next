@@ -5,6 +5,7 @@ import com.ktc4.pusan4.shared.api.ErrorResponse;
 import com.ktc4.pusan4.shared.api.PageResponse;
 import com.ktc4.pusan4.shared.auth.CurrentUser;
 import com.ktc4.pusan4.transaction.domain.TransactionFilter;
+import com.ktc4.pusan4.transaction.persistence.ClassificationReviewService;
 import com.ktc4.pusan4.transaction.persistence.TransactionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -12,11 +13,14 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -29,9 +33,11 @@ import java.util.UUID;
 public class TransactionController {
 
     private final TransactionService transactionService;
+    private final ClassificationReviewService reviewService;
 
-    public TransactionController(TransactionService transactionService) {
+    public TransactionController(TransactionService transactionService, ClassificationReviewService reviewService) {
         this.transactionService = transactionService;
+        this.reviewService = reviewService;
     }
 
     @Operation(summary = "거래 목록",
@@ -81,5 +87,23 @@ public class TransactionController {
     @PostMapping("/{transactionId}/include")
     public TransactionInclusionResponse include(CurrentUser currentUser, @PathVariable UUID transactionId) {
         return TransactionInclusionResponse.from(transactionService.include(currentUser.id(), transactionId));
+    }
+
+    @Operation(summary = "거래 카테고리 수정",
+        description = "거래의 merchantCategory 를 바꾸고, 완료된 판정 실행이 있으면 바뀐 판정 대상 거래만 묶어서 다시 판정한다"
+            + "(origin CLASSIFICATION_REVIEW). applyToSameMerchant=true 이면 같은 업로드의 같은 가맹점(merchantNorm) "
+            + "거래를 한 번에 바꾸고 개인 가맹점 사전에도 저장한다")
+    @ApiResponse(responseCode = "404", description = "TRANSACTION_NOT_FOUND",
+        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "422", description = "INVALID_MERCHANT_CATEGORY, UNCLASSIFIED_CATEGORY_NOT_ALLOWED",
+        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @PutMapping("/{transactionId}/category")
+    public TransactionCategoryResponse changeCategory(
+        CurrentUser currentUser,
+        @PathVariable UUID transactionId,
+        @Valid @RequestBody TransactionCategoryRequest request
+    ) {
+        return TransactionCategoryResponse.from(reviewService.changeCategory(
+            currentUser.id(), transactionId, request.merchantCategory(), request.applyToSameMerchant()));
     }
 }

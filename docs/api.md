@@ -152,8 +152,10 @@ Question
 │       ├── GET                         거래 상세
 │       ├── include/
 │       │   └── POST                    사용자가 판정 대상에 포함
-│       └── exclude/
-│           └── POST                    사용자가 판정 대상에서 제외
+│       ├── exclude/
+│       │   └── POST                    사용자가 판정 대상에서 제외
+│       └── category/
+│           └── PUT                     거래 카테고리 수정 (단건/같은 가맹점 일괄 + 재판정)
 │
 ├── classification-reviews/
 │   └── GET                             미분류 확인 목록
@@ -1377,6 +1379,38 @@ include/exclude 자체는 새 Judgment revision을 만들지 않는다.
 포함시킨 거래가 `classificationStatus = NEEDS_REVIEW`이고 `PENDING` `ClassificationReview`가 없으면 그때 만든다(업로드 시점에는 판정에 들어가지 않는 거래의 분류 검토를 만들지 않기 때문이다. 3.3 참고).
 
 필요한 경우 이후 `POST /judgment-runs`로 Batch를 다시 판정한다.
+
+---
+
+## `PUT /api/v1/transactions/{transactionId}/category`
+
+이미 분류된(또는 미분류) 거래의 카테고리를 수정한다.
+
+요청:
+
+```json
+{
+  "merchantCategory": "사무용품",
+  "applyToSameMerchant": false
+}
+```
+
+- `merchantCategory`: 허용 카테고리 중 하나(`미분류` 불가).
+- `applyToSameMerchant`: `true`이면 같은 업로드(`batchId`)에서 `merchantNorm`이 같은 거래를 한 번에 잠가 일괄 수정하고 개인 가맹점 사전(`merchant_dictionary`)에도 저장한다. `false`이면 해당 거래 1건만 수정한다.
+- 이미 같은 카테고리인 거래는 건너뛰어 불필요한 쓰기와 재판정을 피한다.
+- 완료된 `JudgmentRun`이 있으면 바뀐 판정 대상 거래만 묶음 재판정(`origin = CLASSIFICATION_REVIEW`)하고, 접대비와 닿은 거래가 있을 때만 한도를 다시 집계한다.
+
+응답 `200`:
+
+```json
+{
+  "updatedCount": 3,
+  "merchantCategory": "사무용품",
+  "judgedCount": 3
+}
+```
+
+에러: `404 TRANSACTION_NOT_FOUND`, `422 INVALID_MERCHANT_CATEGORY`, `422 UNCLASSIFIED_CATEGORY_NOT_ALLOWED`.
 
 ---
 
@@ -3172,11 +3206,11 @@ Really 가 대화 중에 사용자가 밝힌 경비·사업 사실을 한 줄로
 ```
 
 1. 이 Batch 의 `PENDING` 질문 그룹 중 `bulkAnswerable=true`인 것만 본다. 소명 대기 거래의 질문은 건마다 답해야 해 채우지 않는다(C-5).
-2. 그룹을 질문 `code`별로 묶어 문구, 선택지, 가맹점 이름만 기억과 함께 AI 서버(`POST /memory/rules`)에 보낸다. 금액, 날짜, 거래 id 는 보내지 않는다. 요청마다 LLM 한 번이고, 하루 토큰 한도(3.14 대화와 같은 것)에 센다.
-3. AI 서버는 규칙 `{memoryId, code, value, merchants}`를 준다. `merchants`가 `null`이면 그 `code` 전체에 쓰는 넓은 규칙(`broad: true`)이다. 화면은 넓은 규칙을 미리 체크하지 않는다.
-4. 서버가 규칙을 다시 보고 그룹에 펼친다. 모르는 기억, 선택지에 없는 값, 그 `code`에 없는 가맹점은 버린다. 한 그룹에 가맹점을 집은 규칙이 있으면 넓은 규칙보다 앞서고, 같은 층의 규칙끼리 값이 다르면 그 그룹은 채우지 않는다.
+2. 기억은 저장·수정 시점에 한 번만 규칙 카드의 고정 질문 정의(소명 대기 제외)와 함께 AI 서버(`POST /memory/compile`)로 보내 `user_memory_rule`에 저장해 둔다. 거래 금액, 날짜, 거래 id, 가맹점 목록은 보내지 않는다. pickle 환경에서는 무료 자체 서빙 모델(`pickle-general`)을 써 유료 토큰 한도에 세지 않는다.
+3. 질문 화면 조회 시 이미 컴파일된 기억만 있으면 AI 서버를 부르지 않고 DB 의 `user_memory_rule`만으로 코드 매칭한다(LLM 호출 0회). 아직 컴파일되지 않은 기억(`rules_compiled_at IS NULL`)이 있을 때만 그 기억들만 한 번 컴파일한다.
+4. 컴파일된 규칙 `{memoryId, code, value, merchantKeywords}`를 그룹에 펼친다. `merchantKeywords`가 `null`이면 그 `code` 전체에 쓰는 넓은 규칙(`broad: true`)이다. 기억이 해당 질문 코드의 특정 가맹점 이름을 직접 언급하면 넓은 규칙으로 쓰지 않는다. 한 그룹에 가맹점을 집은 규칙이 있으면 넓은 규칙보다 앞서고, 같은 층의 규칙끼리 값이 다르면 그 그룹은 채우지 않는다.
 
-기억이나 채울 질문이 없으면 AI 서버를 부르지 않고 `[]`. 없거나 다른 사용자의 Batch 면 `404 BATCH_NOT_FOUND`. 토큰 한도는 `429 ASSISTANT_RATE_LIMITED`, AI 서버에 닿지 못하면 `503 ASSISTANT_UNAVAILABLE`.
+기억이나 채울 질문이 없으면 `[]`. 없거나 다른 사용자의 Batch 면 `404 BATCH_NOT_FOUND`. 미컴파일 기억의 컴파일이 실패해도 이미 컴파일된 규칙은 그대로 돌려준다(QR-4).
 
 ---
 
@@ -3258,9 +3292,10 @@ Query: `status`(없으면 전체), `page`, `size`(1.4). 정렬은 `createdAt` DE
 ```
 400 VALIDATION_ERROR          message 가 비었거나 길이를 넘음
 429 BUG_REPORT_RATE_LIMITED   한 시간에 5건을 넘음 (message 에 남은 분)
-502 BUG_REPORT_SEND_FAILED    메일을 보내지 못함 → 잠시 뒤 다시
 503 BUG_REPORT_UNAVAILABLE    서버에 메일 계정이 없음(로컬) → 화면은 메일 주소를 보이고, 적은 글과 traceId 를 메일 본문에 옮긴다
 ```
+
+메일 발송은 `202 Accepted` 응답 뒤 백그라운드 메일 스레드에서 비동기로 처리한다(인증 메일과 동일). 발송 실패나 대기열 초과 시 응답 오류 대신 시간당 횟수를 돌려주고 로그에 남긴다.
 
 ---
 
@@ -3643,17 +3678,27 @@ answered_at
 
 ---
 
-## user_memory
+## user_memory / user_memory_rule
 
-신규(V24). Really 의 기억(3.14 기억).
+`user_memory`(V24)는 Really 의 기억(3.14 기억), `user_memory_rule`(V25)은 기억 저장·수정 시점에 컴파일해 둔 질문 적용 규칙이다.
 
 ```
-id
-user_id     app_user 삭제 시 함께 지운다
-fact        varchar(100)
-quote       varchar(1000)  기억을 만들거나 고친 턴의 사용자 말
-created_at
-updated_at
+user_memory
+  id
+  user_id            app_user 삭제 시 함께 지운다
+  fact               varchar(100)
+  quote              varchar(1000)  기억을 만들거나 고친 턴의 사용자 말
+  rules_compiled_at  timestamptz    컴파일 완료 시각 (NULL 이면 미컴파일)
+  created_at
+  updated_at
+
+user_memory_rule
+  id
+  memory_id          user_memory 삭제 시 함께 지운다 (ON DELETE CASCADE)
+  question_code      varchar(64)
+  answer_value       varchar(100)
+  merchant_keywords  jsonb          가맹점 키워드·별칭 목록 (NULL 이면 넓은 규칙)
+  created_at
 ```
 
 Batch 와 상관없는 사용자 소유다. 다른 업로드의 답을 근거로 삼지 않는다는 C-6 과 달리, 기억은 사용자가 직접 한 말이라 업로드를 넘어 쓴다.

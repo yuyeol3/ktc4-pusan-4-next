@@ -353,7 +353,8 @@ export const httpApi: Api = {
     }),
     get: (transactionId) => get(`/transactions/${transactionId}`),
     include: (transactionId) => post(`/transactions/${transactionId}/include`),
-    exclude: (transactionId) => post(`/transactions/${transactionId}/exclude`)
+    exclude: (transactionId) => post(`/transactions/${transactionId}/exclude`),
+    changeCategory: (transactionId, body) => put(`/transactions/${transactionId}/category`, body)
   },
 
   classificationReviews: {

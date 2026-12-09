@@ -52,6 +52,8 @@ import type {
   Statute,
   StoredBusinessContext,
   Transaction,
+  TransactionCategoryRequest,
+  TransactionCategoryResult,
   TransactionInclusion,
   UploadBatch,
   UploadBatchCreated,
@@ -188,6 +190,8 @@ export interface Api {
     include(transactionId: string): Promise<TransactionInclusion>;
     /** userInclusion = EXCLUDED */
     exclude(transactionId: string): Promise<TransactionInclusion>;
+    /** 거래 카테고리 수정. 완료된 판정 실행이 있으면 바뀐 판정 대상 거래만 다시 판정한다 */
+    changeCategory(transactionId: string, body: TransactionCategoryRequest): Promise<TransactionCategoryResult>;
   };
   /** 3.5 가맹점 분류 확인 */
   classificationReviews: {

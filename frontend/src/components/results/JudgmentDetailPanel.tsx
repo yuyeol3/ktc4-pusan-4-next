@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRightIcon } from 'lucide-react';
-import type { Judgment, JudgmentOriginType, LimitYear, Verdict } from '../../types/domain';
+import { MERCHANT_CATEGORIES, type Judgment, type JudgmentOriginType, type LimitYear, type Verdict } from '../../types/domain';
 import { api, ApiRequestError, useApi } from '../../api';
-import { Badge, Button, ChoiceGroup, Input, SymbolIcon, cn } from '../ui';
+import { Badge, Button, ChoiceGroup, Input, Select, SymbolIcon, cn } from '../ui';
 import { VerdictBadge } from '../VerdictBadge';
 import { StatuteCitation } from '../StatuteCitation';
 import { ExcludeConfirm } from './ExcludeConfirm';
 import { GateRail } from '../rules/GateRail';
 import { askProps, REF_ATTR } from '../assistant/ask';
 import { VERDICT_LABEL, VERDICT_META } from '../../utils/verdict';
-import { formatFullDate, formatWon, ro } from '../../utils/format';
+import { formatFullDate, formatNumber, formatWon, ro } from '../../utils/format';
 import {
   attributeRows,
   categoryLabel,
@@ -79,6 +79,10 @@ const REASONS: Record<Target, string[]> = {
 
 const toLabel = (code: Target) => `${VERDICT_LABEL[code]}${ro(VERDICT_LABEL[code])}`;
 
+const PICKABLE_CATEGORIES: string[] = MERCHANT_CATEGORIES
+  .filter((category) => category !== 'PG_미상')
+  .sort((a, b) => a === '기타' ? 1 : b === '기타' ? -1 : categoryLabel(a).localeCompare(categoryLabel(b), 'ko'));
+
 const errorMessage = (caught: unknown, fallback: string) =>
 caught instanceof ApiRequestError ? caught.message : fallback;
 
@@ -120,6 +124,11 @@ export function JudgmentDetailPanel({
   /** 빼기는 확인 창에서 한 번 더 묻는다. 실패도 그 창 안에 알린다 */
   const [confirmingExclude, setConfirmingExclude] = useState(false);
   const [excludeError, setExcludeError] = useState<string | null>(null);
+  const [editingCategory, setEditingCategory] = useState(false);
+  const [nextCategory, setNextCategory] = useState(transaction.merchantCategory);
+  const [applySameMerchant, setApplySameMerchant] = useState(false);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+  const [categoryDone, setCategoryDone] = useState('');
   const [done, setDone] = useState('');
   const title = useRef<HTMLHeadingElement>(null);
   const editHeading = useRef<HTMLHeadingElement>(null);
@@ -157,6 +166,17 @@ export function JudgmentDetailPanel({
   );
 
   // 고른 행에 초점이 남아 있을 때만 패널로 옮긴다. 그사이 다른 곳으로 옮겼으면 뺏지 않는다
+  useEffect(() => {
+    setEditingCategory(false);
+    setApplySameMerchant(false);
+    setCategoryError(null);
+    setCategoryDone('');
+  }, [judgment.transactionId]);
+
+  useEffect(() => {
+    setNextCategory(transaction.merchantCategory);
+  }, [transaction.merchantCategory]);
+
   useEffect(() => {
     if (focusKey === 0) return;
     const active = document.activeElement;
@@ -283,6 +303,33 @@ export function JudgmentDetailPanel({
     }
   };
 
+  const saveCategory = async () => {
+    if (busy || !nextCategory) return;
+    if (nextCategory === transaction.merchantCategory && !applySameMerchant) return;
+    setBusy(true);
+    setCategoryError(null);
+    setCategoryDone('');
+    try {
+      const result = await api.transactions.changeCategory(judgment.transactionId, {
+        merchantCategory: nextCategory,
+        applyToSameMerchant: applySameMerchant
+      });
+      setEditingCategory(false);
+      setApplySameMerchant(false);
+      const label = categoryLabel(result.merchantCategory);
+      setCategoryDone(
+        result.updatedCount > 0 ?
+        `카테고리를 ${label}${ro(label)} 바꾸고 ${formatNumber(result.judgedCount)}건을 다시 판정했습니다.` :
+        `같은 가맹점의 기본 카테고리를 ${label}${ro(label)} 저장했습니다.`
+      );
+      onChanged();
+    } catch (caught) {
+      setCategoryError(errorMessage(caught, '카테고리를 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /** 회의의 「결제 내역 삭제」. 거래를 지우지 않고 판정 대상에서 뺀다(3.4). 거래 화면에서 다시 넣을 수 있다 */
   const exclude = async () => {
     if (busy || !onExcluded) return;
@@ -325,11 +372,70 @@ export function JudgmentDetailPanel({
 
           {merchantTitle(transaction)}
         </h2>
-        <p className="mt-1 flex flex-wrap gap-x-3 text-small tabular-nums text-ink2">
+        <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-small tabular-nums text-ink2">
           <span>{formatFullDate(transaction.approvedAt)}</span>
-          <span>{categoryLabel(transaction.merchantCategory)}</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span>{categoryLabel(transaction.merchantCategory)}</span>
+            {!editingCategory &&
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setNextCategory(transaction.merchantCategory);
+                setApplySameMerchant(false);
+                setCategoryError(null);
+                setCategoryDone('');
+                setEditingCategory(true);
+              }}
+              className="text-caption font-medium text-accent hover:underline disabled:opacity-50">
+                카테고리 변경
+              </button>
+            }
+          </span>
           {transaction.installmentMonths > 0 && <span>{transaction.installmentMonths}개월 할부</span>}
         </p>
+        {editingCategory &&
+        <div className="mt-3 space-y-2.5 rounded-xl border border-line bg-sheet p-3">
+            <Select
+            aria-label="새 카테고리"
+            value={nextCategory}
+            disabled={busy}
+            onChange={(event) => setNextCategory(event.target.value)}>
+              {!PICKABLE_CATEGORIES.includes(transaction.merchantCategory) &&
+            <option value={transaction.merchantCategory}>{categoryLabel(transaction.merchantCategory)}</option>
+            }
+              {PICKABLE_CATEGORIES.map((category) =>
+            <option key={category} value={category}>{categoryLabel(category)}</option>
+            )}
+            </Select>
+            <label className="flex items-start gap-2 text-caption text-ink2">
+              <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={applySameMerchant}
+              disabled={busy}
+              onChange={(event) => setApplySameMerchant(event.target.checked)} />
+              <span>이 업로드의 같은 가맹점 거래 전체에 적용하고 다음 업로드에도 기억</span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditingCategory(false)}>
+                취소
+              </Button>
+              <Button
+              size="sm"
+              disabled={busy || (nextCategory === transaction.merchantCategory && !applySameMerchant)}
+              onClick={() => void saveCategory()}>
+                {busy ? '변경 중' : '변경'}
+              </Button>
+            </div>
+            {categoryError &&
+          <p role="alert" className="text-caption text-deny">{categoryError}</p>
+          }
+          </div>
+        }
+        {categoryDone &&
+        <p role="status" className="mt-2 text-caption text-ink2">{categoryDone}</p>
+        }
       </header>
 
       <dl className="grid grid-cols-2 gap-px bg-line">

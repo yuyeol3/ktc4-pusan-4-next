@@ -1094,6 +1094,19 @@ const mockGroups: Api = {
       const t = transactionOf(id);
       if (!t) return notFound('TRANSACTION_NOT_FOUND', '요청한 거래를 찾을 수 없습니다.');
       return delay(applyInclusion(t, 'EXCLUDED'));
+    },
+    changeCategory: (id, { merchantCategory, applyToSameMerchant }) => {
+      const t = transactionOf(id);
+      if (!t) return notFound('TRANSACTION_NOT_FOUND', '요청한 거래를 찾을 수 없습니다.');
+      const targets = applyToSameMerchant ?
+      store.transactions.filter((row) => row.batchId === t.batchId && row.merchantNorm === t.merchantNorm) :
+      [t];
+      const changed = targets.filter((row) => row.merchantCategory !== merchantCategory);
+      changed.forEach((row) => {
+        row.merchantCategory = merchantCategory;
+        row.classificationStatus = { code: 'CLASSIFIED', label: '분류 완료' };
+      });
+      return delay({ updatedCount: changed.length, merchantCategory, judgedCount: changed.length });
     }
   },
 

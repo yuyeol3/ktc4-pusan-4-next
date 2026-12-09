@@ -11,8 +11,10 @@ import com.ktc4.pusan4.merchant.MerchantDictionaryRepository;
 import com.ktc4.pusan4.merchant.api.ClassificationReviewStatus;
 import com.ktc4.pusan4.merchant.classify.ClassificationResult;
 import com.ktc4.pusan4.merchant.classify.SuggestionPolicy;
+import com.ktc4.pusan4.shared.UuidGenerator;
 import com.ktc4.pusan4.shared.api.ApiException;
 import com.ktc4.pusan4.transaction.api.SourceStatus;
+import com.ktc4.pusan4.transaction.domain.CategoryChangeResult;
 import com.ktc4.pusan4.transaction.domain.ClassificationAnswer;
 import com.ktc4.pusan4.transaction.domain.ClassificationReviewGroup;
 import com.ktc4.pusan4.transaction.domain.ClassificationReviewItem;
@@ -39,6 +41,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * 가맹점 분류 확인 (api.md 3.5).
@@ -64,6 +67,7 @@ public class ClassificationReviewService {
     private final MerchantCategoryVocabulary vocabulary;
     private final JudgmentExecutor executor;
     private final LimitSettlementService limitSettlement;
+    private final UuidGenerator uuidGenerator;
     private final Clock clock;
 
     public ClassificationReviewService(
@@ -75,6 +79,7 @@ public class ClassificationReviewService {
         MerchantCategoryVocabulary vocabulary,
         JudgmentExecutor executor,
         LimitSettlementService limitSettlement,
+        UuidGenerator uuidGenerator,
         Clock clock
     ) {
         this.reviewRepository = reviewRepository;
@@ -85,6 +90,7 @@ public class ClassificationReviewService {
         this.vocabulary = vocabulary;
         this.executor = executor;
         this.limitSettlement = limitSettlement;
+        this.uuidGenerator = uuidGenerator;
         this.clock = clock;
     }
 
@@ -96,14 +102,7 @@ public class ClassificationReviewService {
      */
     @Transactional
     public ClassificationAnswer answer(UUID userId, List<UUID> reviewIds, String category) {
-        if (ClassificationResult.UNCLASSIFIED.equals(category)) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "UNCLASSIFIED_CATEGORY_NOT_ALLOWED",
-                "미분류는 답변으로 제출할 수 없습니다.");
-        }
-        if (!vocabulary.contains(category)) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_MERCHANT_CATEGORY",
-                "허용하지 않는 가맹점 카테고리입니다.");
-        }
+        validateCategory(category);
 
         // 재판정 뒤 한도 집계가 사용자 락을 잡는다. 거래 락보다 먼저 잡아 "사용자 → 거래" 순서를 지킨다.
         limitSettlement.lockUser(userId);
@@ -134,6 +133,86 @@ public class ClassificationReviewService {
 
         int judged = rejudge(userId, batchIds.iterator().next(), transactions);
         return new ClassificationAnswer(ids.size(), category, judged);
+    }
+
+    /**
+     * 이미 분류된(또는 미분류) 거래의 카테고리를 수정한다 (api.md 3.4).
+     * applyToSameMerchant 가 true 이면 같은 업로드의 같은 merchantNorm 거래를 한 번에 잠가 일괄 수정하고
+     * 개인 가맹점 사전에도 저장한다. 이미 같은 카테고리인 거래는 건너뛰어 불필요한 쓰기와 재판정을 피한다.
+     * 재판정은 JudgmentExecutor.rejudge 의 묶음 저장(saveAll)과 조건부 한도 집계(settleAfterRejudge)를 그대로 쓴다.
+     */
+    @Transactional
+    public CategoryChangeResult changeCategory(
+        UUID userId, UUID transactionId, String category, boolean applyToSameMerchant
+    ) {
+        validateCategory(category);
+        TransactionRecordEntity target = transactionRepository.findById(transactionId)
+            .filter(tx -> tx.userId().equals(userId))
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "TRANSACTION_NOT_FOUND",
+                "요청한 거래를 찾을 수 없습니다."));
+
+        // 재판정 뒤 한도 집계가 사용자 락을 잡는다. 거래 락보다 먼저 잡아 "사용자 → 거래" 순서를 지킨다.
+        limitSettlement.lockUser(userId);
+        UUID batchId = target.toDetail().batchId();
+        String merchantNorm = target.merchantNorm();
+        List<TransactionRecordEntity> locked = applyToSameMerchant
+            ? transactionRepository.findByBatchIdAndUserIdAndMerchantNormForUpdate(batchId, userId, merchantNorm)
+            : transactionRepository.findByIdForUpdate(transactionId)
+                .filter(tx -> tx.userId().equals(userId))
+                .map(List::of)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "TRANSACTION_NOT_FOUND",
+                    "요청한 거래를 찾을 수 없습니다."));
+
+        OffsetDateTime now = OffsetDateTime.now(clock.withZone(KST)).truncatedTo(ChronoUnit.MICROS);
+        if (applyToSameMerchant) {
+            dictionaryRepository.savePersonal(userId, merchantNorm, category, now);
+        }
+        List<TransactionRecordEntity> changed = locked.stream()
+            .filter(tx -> !category.equals(tx.merchantCategory()))
+            .toList();
+        if (changed.isEmpty()) {
+            return new CategoryChangeResult(0, category, 0);
+        }
+
+        List<UUID> changedIds = changed.stream().map(TransactionRecordEntity::id).toList();
+        Map<UUID, List<ClassificationReviewEntity>> pendingByTx = reviewRepository
+            .findPendingByTransactionIdsForUpdate(changedIds).stream()
+            .collect(Collectors.groupingBy(ClassificationReviewEntity::transactionId));
+
+        List<ClassificationReviewEntity> newReviews = new ArrayList<>();
+        Map<UUID, TransactionRecordEntity> byReviewId = new LinkedHashMap<>();
+        for (TransactionRecordEntity tx : changed) {
+            List<ClassificationReviewEntity> pending = pendingByTx.get(tx.id());
+            UUID originReviewId;
+            if (pending != null && !pending.isEmpty()) {
+                pending.forEach(review -> review.resolve(category, now));
+                originReviewId = pending.getFirst().id();
+            } else {
+                ClassificationReviewEntity created = ClassificationReviewEntity.resolved(
+                    uuidGenerator.generate(), tx.id(), category, now);
+                newReviews.add(created);
+                originReviewId = created.id();
+            }
+            tx.classify(category);
+            byReviewId.put(originReviewId, tx);
+        }
+        if (!newReviews.isEmpty()) {
+            reviewRepository.saveAll(newReviews);
+        }
+
+        int judged = rejudge(userId, batchId, byReviewId);
+        return new CategoryChangeResult(changed.size(), category, judged);
+    }
+
+    private void validateCategory(String category) {
+        if (ClassificationResult.UNCLASSIFIED.equals(category)) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "UNCLASSIFIED_CATEGORY_NOT_ALLOWED",
+                "미분류는 답변으로 제출할 수 없습니다.");
+        }
+        if (!vocabulary.contains(category)) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_MERCHANT_CATEGORY",
+                "허용하지 않는 가맹점 카테고리입니다.");
+        }
     }
 
     /** 요청의 거래를 잠근다. 요청이 없거나 남의 거래면 404 다. */

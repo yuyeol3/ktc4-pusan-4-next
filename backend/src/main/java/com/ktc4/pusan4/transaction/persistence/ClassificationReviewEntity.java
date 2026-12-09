@@ -47,6 +47,20 @@ class ClassificationReviewEntity extends AssignedIdEntity<UUID> {
         return review;
     }
 
+    /** 이미 분류된 거래의 카테고리를 사용자가 바꿀 때 남기는 확정 이력 (judgment.classification_review_id FK). */
+    static ClassificationReviewEntity resolved(
+        UUID id, UUID transactionId, String category, OffsetDateTime resolvedAt
+    ) {
+        ClassificationReviewEntity review = new ClassificationReviewEntity();
+        review.id = id;
+        review.transactionId = transactionId;
+        review.status = "RESOLVED";
+        review.selectedCategory = category;
+        review.createdAt = resolvedAt;
+        review.resolvedAt = resolvedAt;
+        return review;
+    }
+
     UUID id() {
         return id;
     }
