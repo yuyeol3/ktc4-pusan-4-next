@@ -88,3 +88,31 @@
 
 - `QuestionAnswerIntegrationTest.bulk_answer_rejudges_hundreds_of_groups_in_batches`: CU 250건 `bulk-answer` 1.4초(1,416ms) 통과
 - 백엔드 단위 테스트 및 `QuestionAnswerIntegrationTest`, `UserMemoryIntegrationTest`, `ClassificationReviewIntegrationTest` 통과
+
+## 13:48 기억 규칙 저장 시점 컴파일·캐시 토큰 실효 집계·버그 신고 비동기 메일·거래 카테고리 수정
+
+- 브랜치: feature/memory-compile-and-category-edit
+- 커밋: 133906c8..bc96f684 (3개)
+- 주요파일: ai/assistant/memory.py, backend/src/main/java/com/ktc4/pusan4/assistant/MemoryRuleCompiler.java, backend/src/main/java/com/ktc4/pusan4/bugreport/BugReportService.java, backend/src/main/java/com/ktc4/pusan4/transaction/persistence/ClassificationReviewService.java
+
+### 한 일
+
+- 기억 규칙 컴파일·무료 모델 분리: V25(`user_memory.rules_compiled_at`, `user_memory_rule`), `POST /memory/compile`로 전환. 기억 `ADD`/`UPDATE` 시 `RuleSet.compilableQuestions()`(소명 대기 제외 21종 + `[카테고리]`)만으로 1회 컴파일해 DB 저장하고, `GET /questions/memory-suggestions`는 LLM 호출 없이 DB 규칙을 코드 매칭(미컴파일 행만 첫 조회 시 1회 지연 컴파일). pickle 기본값 `MEMORY_RULES_MODEL=pickle-general`(`billable=false`)로 유료 한도에서 분리.
+- 실효 토큰 집계: `ai/assistant/agent.py`에서 `prompt_tokens_details.cached_tokens`를 10%만 가중 반영(`uncached_prompt + cached_tokens // 10 + completion_tokens`)해 99.7% 프롬프트 캐시 적중 구간의 토큰 한도 과대 차감을 해소.
+- FE 질문 화면(`Questions.tsx`): 기억 제안 섹션 상단에 `전체 선택` / `전체 해제` 토글 추가.
+- 버그 신고 비동기 메일: `BugReportService`를 `verificationMailExecutor` 기반 fire-and-forget으로 전환. `202 Accepted` 즉시 반환, 큐 거절·SMTP 실패 시 시간당 횟수 환불과 로그 기록.
+- 거래 카테고리 수정: `PUT /api/v1/transactions/{transactionId}/category` 추가(단건 / 같은 업로드 동일 `merchantNorm` 일괄 수정 + 개인 사전 저장). 일괄 잠금 조회, 미변경 건 스킵, `JudgmentExecutor.rejudge` 묶음 재판정, 조건부 접대비 한도 정산 적용. 결과 상세 패널(`JudgmentDetailPanel.tsx`)에 인라인 `카테고리 변경` UI 추가.
+- 문서: `docs/agent-secretary.md`, `docs/api.md`, `deploy/` compose·env 예시 갱신.
+
+### 왜 이렇게 했나
+
+- 질문 화면을 열 때마다 모든 기억과 배치 가맹점을 유료 모델에 보내는 구조가 토큰과 지연을 낭비했다. 저장 시점 1회 무료 모델 컴파일과 조회 시 0-LLM 매칭으로 조회 비용을 없앴고, 실측에서 `pickle-general`이 카테고리 없는 질문 문구(`UTILITY_DEDICATION` 등)를 오매핑해 `[카테고리]`와 업종 일반어 키워드 정규화를 추가했다.
+- `llm.pcl.kr`(`openai/gpt-6-luna`) 실측에서 `cached_tokens`가 99.7%(3,160/3,169) 적중하고 실제 비용이 약 1/10인데도 `total_tokens` 100%로 세어 8턴 만에 10만 한도에 걸렸다. 프롬프트 수정 없이 실효 토큰 계산만 바로잡았다.
+- 버그 신고 SMTP(Gmail 약 5초) 대기를 없애 인증 메일과 같은 비동기 패턴으로 맞췄다.
+- 이미 자동 분류된 거래의 오분류를 결과 화면에서 바로 고치고 일괄 재판정할 수 있게 했다.
+
+### 확인
+
+- AI: `uv run pytest tests` 314건 통과, `uv run ruff check .` 통과, 실제 `pickle-general` 8건 및 `gpt-6-luna` `cached_tokens` 실측 확인.
+- BE: `./gradlew test` 및 통합 테스트(`UserMemoryIntegrationTest`, `AssistantRelayIntegrationTest`, `BugReportIntegrationTest`, `AuthIntegrationTest`, `ClassificationReviewIntegrationTest`, `ApiContractIntegrationTest`) 통과.
+- FE: `typecheck`, `lint`, `check:tokens`, `vitest` 416건 통과.
