@@ -25,10 +25,8 @@ public class BugReportController {
         this.bugReportService = bugReportService;
     }
 
-    @Operation(summary = "버그 신고", description = "팀 메일로 보낸다. 저장하지 않는다. 사용자마다 한 시간에 5건")
+    @Operation(summary = "버그 신고", description = "응답(202) 뒤 메일 스레드가 팀 메일로 보낸다. 저장하지 않는다. 사용자마다 한 시간에 5건")
     @ApiResponse(responseCode = "429", description = "BUG_REPORT_RATE_LIMITED",
-        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "502", description = "BUG_REPORT_SEND_FAILED — 잠시 뒤 다시 보낸다",
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "503", description = "BUG_REPORT_UNAVAILABLE — 서버에 메일 계정이 없음",
         content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
