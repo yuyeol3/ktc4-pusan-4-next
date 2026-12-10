@@ -206,9 +206,6 @@ td .from{color:var(--deny)}
 .bars .v{font-weight:700;color:var(--ink);white-space:nowrap}
 .chart .rt{margin-top:18px;font-size:15px;border-top:1px solid var(--line);padding-top:12px}
 
-/* 배포 */
-.deploy .flow{margin-bottom:22px}
-
 /* 의의·한계 */
 .mean{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .mean .box h3{margin-bottom:8px}
@@ -486,8 +483,7 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
       <tbody>
         <tr><td><b>"비용 처리 근거를 사용자가 직접 입력해야 한다"</b><br><span class="muted">"에이전틱 플로우가 제한적이다"</span></td><td>Really가 대화에서 들은 사실을 기억하고, 그걸 근거로 질문을 채웁니다. 여러 가맹점 답은 대화로 한 번에 정리합니다</td><td class="pr">#22 #23 #25</td></tr>
         <tr><td><b>"한글 금액은 검증을 피해 가고, 제안 카드 문구는 검증 없이 나간다"</b></td><td>'삼십만 원'도 원 단위로 바꿔 도구 결과와 대조하고, 세무사에게 넘길 질문 카드도 같은 검사를 거칩니다</td><td class="pr">#3</td></tr>
-        <tr><td><b>1만 건을 올리자 판정이 느리고 화면이 멈춤</b></td><td>판정·답변을 묶음 단위 쿼리로, 큰 업로드는 gzip으로, 1만 칸 격자는 다시 그리지 않게</td><td class="pr">#2 #16 #19 #21 #24 #26 #28</td></tr>
-        <tr><td><b>AWS 운영 종료</b></td><td>학교 VM(pickle)으로 옮기고, 분류는 자체 서빙 모델로, 비서는 하루 토큰 한도 안에서</td><td class="pr">#1 #9 #17 외</td></tr>
+        <tr><td><b>1만 건을 올리자 판정이 느리고 화면이 멈춤</b></td><td>판정·답변을 묶음 단위 쿼리로 바꾸고, 1만 칸 격자는 다시 그리지 않게</td><td class="pr">#2 #19 #21 #24 #26 #28</td></tr>
       </tbody>
     </table>
   </div>
@@ -588,34 +584,11 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
       <table>
         <thead><tr><th>막힌 곳</th><th>전</th><th>후</th></tr></thead>
         <tbody>
-          <tr><td><b>큰 업로드</b><br><span class="muted" style="font-size:14px">학교 프록시 1MB 한도</span></td><td>413 거절</td><td>gzip으로 2.24MB → 304KB</td></tr>
           <tr><td><b>결과 격자 1만 칸</b></td><td>나타날 때 0.8~1.1초 멈춤</td><td class="num">0.17~0.22초</td></tr>
           <tr><td><b>묶음 답 적용</b></td><td>CU 824건 '적용 중'에서 멈춤</td><td>600건 적용과 취소 2.0초 (테스트)</td></tr>
           <tr><td><b>인증 메일</b></td><td class="num">응답 약 5초</td><td class="num">0.48초</td></tr>
         </tbody>
       </table>
-    </div>
-  </div>
-</section>
-
-<!-- 3. 배포 -->
-<section class="deploy" aria-labelledby="t-deploy">
-  <div class="wrap">
-    <div class="head">
-      <span class="part">3. 카테캠 이후 · 운영</span>
-      <h2 id="t-deploy">AWS가 끝난 뒤,<br>학교 VM 한 대로 옮겼습니다</h2>
-      <p>1 vCPU, 2 GiB 메모리에 DB, Redis, 백엔드, AI 서버, 웹을 모두 올렸습니다. 서비스마다 메모리 상한을 두어 합을 1.6 GiB로 맞췄습니다.</p>
-    </div>
-    <ol class="flow">
-      <li><b>develop에 머지</b><span>코드가 바뀐 커밋</span></li>
-      <li><b>이미지 4개 빌드</b><span>GitHub Actions가 GHCR에 올림</span></li>
-      <li class="core"><b>VM이 가져감</b><span>30초마다 새 커밋 확인. 밖에서 VM으로 들어가는 길은 열지 않음</span></li>
-      <li><b>새 버전으로 교체</b><span>이미지 4개가 다 있을 때만. 문서만 바뀌면 재시작 안 함</span></li>
-    </ol>
-    <div class="grid g3">
-      <div class="box"><h3>분류는 자체 서빙 모델로</h3><p style="font-size:16px;margin-top:6px">돈이 들지 않는 학교 모델로 바꿨습니다. JSON 출력은 25개 묶음에 15초가 걸려 한 줄 형식으로 바꿨고, 4~6초가 됐습니다. 1순위 정확도 0.86~0.91.</p></div>
-      <div class="box"><h3>배포 중 끊김에서 배운 것</h3><p style="font-size:16px;margin-top:6px">문서만 머지했는데 백엔드가 다시 뜨는 동안 로그인이 실패했습니다. 그 뒤로 문서만 바뀐 커밋은 배포하지 않습니다.</p></div>
-      <div class="box"><h3>빠진 법령도 실서버가 알려 줌</h3><p style="font-size:16px;margin-top:6px">규칙 카드가 인용한 고시를 VM에 받지 않아 414건이 판정에 실패했습니다. 행정규칙을 받는 절차를 문서에 더했습니다.</p></div>
     </div>
   </div>
 </section>
@@ -648,7 +621,7 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
         <tr><td><b>범위</b></td><td>IT 1인 사업자(940909)와 KB·IBK 두 카드사만 다룹니다. 다른 업종과 카드사는 규칙 카드와 파서를 새로 만들어야 합니다.</td></tr>
         <tr><td><b>평가 규모</b></td><td>판정 평가셋은 60건, 분류 정확도는 139건으로만 쟀고 회차마다 0.03~0.05 흔들립니다. 실모델 평가는 LLM 예산(총 10달러) 때문에 필요한 시나리오만 돌렸습니다.</td></tr>
         <tr><td><b>기억의 위험</b></td><td>넓은 기억이 엉뚱한 결제에 적용될 수 있어 미리 체크하지 않는 것으로 막고 있습니다. 사실 두 개를 한 줄로 합쳐 기억하는 문제는 남아 있습니다.</td></tr>
-        <tr><td><b>운영</b></td><td>학교 VM은 12월 28일까지이고 백업과 모니터링이 없습니다. 1 vCPU에서 수천 건을 한 번에 적용할 때의 체감 시간은 아직 재지 못했고, 수만 건이면 재판정을 비동기로 떼어야 할 수 있습니다.</td></tr>
+        <tr><td><b>대량 처리</b></td><td>수천 건을 한 번에 적용할 때의 체감 시간은 실서버에서 아직 재지 못했습니다. 수만 건이면 재판정을 비동기로 떼어야 할 수 있습니다.</td></tr>
         <tr><td><b>법적 위치</b></td><td>판정은 참고용 정보입니다. 세무사를 대신하지 않고, 넘길 자료와 질문 목록을 정리하는 도구입니다.</td></tr>
       </tbody>
     </table>
