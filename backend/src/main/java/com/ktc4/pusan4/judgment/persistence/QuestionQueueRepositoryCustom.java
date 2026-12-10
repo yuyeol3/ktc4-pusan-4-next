@@ -5,8 +5,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** 판정 대상 조건(TransactionConditions)을 쓰는 질문 조회. 구현은 QueryDSL 이다. */
@@ -35,6 +37,9 @@ interface QuestionQueueRepositoryCustom {
 
     // 주어진 거래 가운데 PENDING 질문이 남은 거래. 질문은 revision 마다 생기므로 거래의 모든 판정에서 찾는다.
     List<UUID> findPendingTransactionIds(Collection<UUID> transactionIds);
+
+    // 일괄·묶음 응답의 question_queue 갱신을 묶음 단위로 보낸다(reWriteBatchedInserts 가 UPDATE 에는 적용되지 않음).
+    void recordAnswers(Map<UUID, UUID> factIdByQuestionId, OffsetDateTime answeredAt);
 
     record PendingCount(long count, Long amount) {
     }

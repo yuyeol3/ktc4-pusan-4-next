@@ -1,5 +1,6 @@
 package com.ktc4.pusan4.judgment.persistence;
 
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
@@ -7,11 +8,20 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 import java.util.UUID;
 
-interface LimitBucketEntryRepository extends Repository<LimitBucketEntryEntity, Long> {
+interface LimitBucketEntryRepository extends Repository<LimitBucketEntryEntity, Long>, LimitBucketEntryRepositoryCustom {
 
-    LimitBucketEntryEntity save(LimitBucketEntryEntity entry);
-
-    void delete(LimitBucketEntryEntity entry);
+    @Modifying(flushAutomatically = true)
+    @Query("""
+        delete from LimitBucketEntryEntity entry
+        where entry.userId = :userId
+          and entry.taxYear = :taxYear
+          and entry.bucketCode = :bucketCode
+        """)
+    void deleteScope(
+        @Param("userId") UUID userId,
+        @Param("taxYear") int taxYear,
+        @Param("bucketCode") String bucketCode
+    );
 
     @Query("""
         select entry

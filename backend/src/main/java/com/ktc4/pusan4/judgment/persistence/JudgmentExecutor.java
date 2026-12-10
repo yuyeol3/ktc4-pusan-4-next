@@ -8,7 +8,7 @@ import com.ktc4.pusan4.judgment.domain.JudgmentOrigin;
 import com.ktc4.pusan4.judgment.domain.RuleSet;
 import com.ktc4.pusan4.judgment.domain.TransactionInput;
 import com.ktc4.pusan4.judgment.domain.UserContext;
-import com.ktc4.pusan4.judgment.domain.UserFact;
+import com.ktc4.pusan4.judgment.domain.UserFactIndex;
 import com.ktc4.pusan4.user.domain.BusinessContext;
 import com.ktc4.pusan4.user.persistence.BusinessContextService;
 import jakarta.persistence.NoResultException;
@@ -105,7 +105,7 @@ public class JudgmentExecutor {
             throw new IllegalArgumentException("Context belongs to another user: " + context.id());
         }
         BatchUserFacts batchFacts = references.userFacts();
-        List<UserFact> facts = batchFacts.latest(transaction.userId(), transaction.batchId());
+        UserFactIndex facts = batchFacts.index(transaction.userId(), transaction.batchId());
         TransactionInput input = transaction.toInput();
         UserContext userContext = new UserContext(context.industryCode(), context.hasEmployee(), context.homeOfficeRatio());
         Judgment judgment = JudgmentEngine.judge(input, userContext, facts, ruleSet, references.publicHolidays());

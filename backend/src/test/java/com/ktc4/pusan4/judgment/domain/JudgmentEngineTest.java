@@ -1108,6 +1108,41 @@ class JudgmentEngineTest {
         );
     }
 
+    @Test
+    void user_fact_index_matches_list_behavior_including_invalid_first_fact() {
+        TransactionInput transaction = subscription("카페", 5_500);
+        String scopeKey = "transaction:" + transaction.id();
+        RuleCard cafeCard = new RuleCard(
+            "R-300", 1, Gate.G2, 500, RuleMatch.categories("카페"), Verdict.NEEDS_REVIEW, null,
+            List.of(new Citation("소득세법-33-1-5")), Map.of(), List.of(
+                new QuestionSpec(
+                    "CAFE_PURPOSE", "용도?", "용도", "transaction",
+                    List.of("업무미팅", "개인"),
+                    Map.of(
+                        "업무미팅", new QuestionEffect(Verdict.AVAILABLE, "접대비", Map.of()),
+                        "개인", new QuestionEffect(Verdict.UNAVAILABLE, null, Map.of())
+                    )
+                )
+            )
+        );
+        RuleSet rules = new RuleSet(List.of(cafeCard));
+        UserContext context = new UserContext("940909", false, null);
+        // 같은 (scopeKey, factType) 에 선택지에 없는 값이 먼저 와도 다음 유효한 사실을 찾는다.
+        List<UserFact> facts = List.of(
+            new UserFact(scopeKey, "용도", Map.of("value", "선택지에없음")),
+            new UserFact(scopeKey, "용도", Map.of("value", "업무미팅")),
+            new UserFact("transaction:" + UUID.randomUUID(), "용도", Map.of("value", "개인"))
+        );
+
+        Judgment fromList = JudgmentEngine.judge(transaction, context, facts, rules, Set.of());
+        Judgment fromIndex = JudgmentEngine.judge(transaction, context, UserFactIndex.of(facts), rules, Set.of());
+
+        assertThat(fromIndex).isEqualTo(fromList);
+        assertThat(fromIndex.verdict()).isEqualTo(Verdict.AVAILABLE);
+        assertThat(fromIndex.account()).isEqualTo("접대비");
+        assertThat(fromIndex.usedFacts()).containsExactly(facts.get(1));
+    }
+
     private static RuleCard card(
         String id,
         Gate gate,

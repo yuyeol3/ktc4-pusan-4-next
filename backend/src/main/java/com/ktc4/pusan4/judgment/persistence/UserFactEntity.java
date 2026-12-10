@@ -14,7 +14,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "user_fact")
-class UserFactEntity {
+class UserFactEntity extends AssignedIdEntity<UUID> {
 
     @Id
     private UUID id;
@@ -81,6 +81,11 @@ class UserFactEntity {
             new UserFactEntity(id, userId, batchId, new UserFact(scopeKey, factType, Map.of()), version);
         entity.withdrawn = true;
         return entity;
+    }
+
+    @Override
+    public UUID getId() {
+        return id;
     }
 
     UUID id() {

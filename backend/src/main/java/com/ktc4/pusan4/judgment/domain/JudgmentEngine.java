@@ -37,6 +37,16 @@ public final class JudgmentEngine {
         RuleSet rules,
         Set<LocalDate> publicHolidays
     ) {
+        return judge(transaction, context, UserFactIndex.of(facts), rules, publicHolidays);
+    }
+
+    public static Judgment judge(
+        TransactionInput transaction,
+        UserContext context,
+        UserFactIndex facts,
+        RuleSet rules,
+        Set<LocalDate> publicHolidays
+    ) {
         Judgment blocked = rules.get(Gate.G1).stream()
             .filter(rule -> rule.isEffectiveOn(transaction.approvedAt()))
             .filter(rule -> matches(rule.match(), transaction, context, publicHolidays))
@@ -248,16 +258,15 @@ public final class JudgmentEngine {
     private static UserFact answerOf(
         QuestionSpec question,
         TransactionInput transaction,
-        List<UserFact> facts
+        UserFactIndex facts
     ) {
-        return facts.stream()
-            .filter(fact ->
-                fact.scopeKey().equals(scopeKey(question.groupBy(), transaction))
-                    && fact.factType().equals(question.factType())
-            )
-            .filter(fact -> question.effectFor(fact.selectedValue()) != null)
-            .findFirst()
-            .orElse(null);
+        String key = scopeKey(question.groupBy(), transaction);
+        for (UserFact fact : facts.find(key, question.factType())) {
+            if (question.effectFor(fact.selectedValue()) != null) {
+                return fact;
+            }
+        }
+        return null;
     }
 
     private static QuestionSpec resolveGroupKey(

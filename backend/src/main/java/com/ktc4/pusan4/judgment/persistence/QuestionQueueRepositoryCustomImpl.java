@@ -7,12 +7,17 @@ import com.querydsl.core.types.Projections;
 import com.querydsl.jpa.JPAExpressions;
 import com.querydsl.jpa.impl.JPAQuery;
 import com.querydsl.jpa.impl.JPAQueryFactory;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.support.PageableExecutionUtils;
 
+import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.ktc4.pusan4.judgment.persistence.TransactionConditions.judgmentTarget;
@@ -24,10 +29,14 @@ class QuestionQueueRepositoryCustomImpl implements QuestionQueueRepositoryCustom
     private static final QTransactionRecordEntity TRANSACTION = new QTransactionRecordEntity("transaction");
     private static final QTransactionRecordEntity PENDING_TRANSACTION = new QTransactionRecordEntity("pendingTransaction");
 
-    private final JPAQueryFactory queryFactory;
+    private static final int UPDATE_CHUNK_SIZE = 1_000;
 
-    QuestionQueueRepositoryCustomImpl(JPAQueryFactory queryFactory) {
+    private final JPAQueryFactory queryFactory;
+    private final EntityManager entityManager;
+
+    QuestionQueueRepositoryCustomImpl(JPAQueryFactory queryFactory, EntityManager entityManager) {
         this.queryFactory = queryFactory;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -98,6 +107,36 @@ class QuestionQueueRepositoryCustomImpl implements QuestionQueueRepositoryCustom
                 JUDGMENT.transactionId.in(transactionIds),
                 QUESTION.status.eq(QuestionStatus.PENDING.name()))
             .fetch();
+    }
+
+    @Override
+    public void recordAnswers(Map<UUID, UUID> factIdByQuestionId, OffsetDateTime answeredAt) {
+        if (factIdByQuestionId.isEmpty()) {
+            return;
+        }
+        // 새 UserFact 행이 DB 에 들어간 뒤에 FK(answered_fact_id) 를 가리킨다.
+        entityManager.flush();
+        List<Map.Entry<UUID, UUID>> entries = List.copyOf(factIdByQuestionId.entrySet());
+        for (int from = 0; from < entries.size(); from += UPDATE_CHUNK_SIZE) {
+            List<Map.Entry<UUID, UUID>> chunk = entries.subList(from, Math.min(from + UPDATE_CHUNK_SIZE, entries.size()));
+            String rows = String.join(", ", Collections.nCopies(chunk.size(), "(cast(? as uuid), cast(? as uuid))"));
+            Query update = entityManager.createNativeQuery("""
+                update question_queue q
+                set answered_fact_id = v.fact_id,
+                    answered_at = ?,
+                    status = 'ANSWERED'
+                from (values %s) as v(question_id, fact_id)
+                where q.id = v.question_id
+                  and q.status <> 'CANCELED'
+                """.formatted(rows));
+            update.setParameter(1, answeredAt);
+            int position = 2;
+            for (Map.Entry<UUID, UUID> entry : chunk) {
+                update.setParameter(position++, entry.getKey());
+                update.setParameter(position++, entry.getValue());
+            }
+            update.executeUpdate();
+        }
     }
 
     private JPAQuery<QuestionRow> rows(Predicate[] conditions) {

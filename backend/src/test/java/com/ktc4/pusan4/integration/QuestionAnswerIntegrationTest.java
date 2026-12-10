@@ -801,6 +801,83 @@ class QuestionAnswerIntegrationTest {
     }
 
     @Test
+    void batch_answer_with_memory_rejudges_hundreds_of_groups_and_settles_limits_in_batches() throws Exception {
+        // given: 평일(2033-05-09) 카페 300건(업무미팅 → 가능 + 접대비 한도 300행) + 편의점 300건(개인 → 불가)
+        UUID cafeMemoryId = UUID.randomUUID();
+        UUID convMemoryId = UUID.randomUUID();
+        String cafeQuote = "나는 주로 카페에서 업무미팅을 해";
+        String convQuote = "편의점에서 물건사는 건 보통 내 간식거리야";
+        jdbcTemplate.update(
+            "insert into user_memory(id, user_id, fact, quote) values (?, ?, ?, ?)",
+            cafeMemoryId, USER_ID, "카페 결제는 업무미팅", cafeQuote
+        );
+        jdbcTemplate.update(
+            "insert into user_memory(id, user_id, fact, quote) values (?, ?, ?, ?)",
+            convMemoryId, USER_ID, "편의점 물품은 개인 간식", convQuote
+        );
+
+        Map<UUID, JudgmentOrigin> origins = new TreeMap<>();
+        JudgmentOrigin runOrigin = new JudgmentOrigin(JudgmentOriginType.RUN, runId);
+        for (int i = 0; i < 300; i++) {
+            origins.put(insertTransaction("카페", "투썸플레이스", 8_000L, "2033-05-09"), runOrigin);
+            origins.put(insertTransaction("편의점", "GS25", 4_000L, "2033-05-09"), runOrigin);
+        }
+        executor.rejudge(USER_ID, origins, context.version());
+
+        List<Map<String, Object>> pendingRows = jdbcTemplate.queryForList("""
+            select q.id as question_id, t.merchant_category as category
+            from question_queue q
+            join judgment j on j.id = q.judgment_id
+            join transaction t on t.id = j.transaction_id
+            where t.batch_id = ? and q.status = 'PENDING'
+            """, batchId);
+        assertThat(pendingRows).hasSize(600);
+
+        StringBuilder items = new StringBuilder();
+        for (int i = 0; i < pendingRows.size(); i++) {
+            if (i > 0) items.append(',');
+            Map<String, Object> row = pendingRows.get(i);
+            UUID questionId = (UUID) row.get("question_id");
+            boolean cafe = "카페".equals(row.get("category"));
+            items.append("""
+                {"questionIds": ["%s"], "answer": {"value": "%s"}, "source": "MEMORY", "memoryId": "%s"}
+                """.formatted(questionId, cafe ? "업무미팅" : "개인", cafe ? cafeMemoryId : convMemoryId));
+        }
+
+        // when
+        long startedAt = System.nanoTime();
+        batchAnswer(items.toString())
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.answeredCount").value(600))
+            .andExpect(jsonPath("$.factIds.length()").value(600))
+            .andExpect(jsonPath("$.rejudgedTransactionCount").value(600));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+        // then
+        assertThat(elapsedMs).isLessThan(10_000L);
+        assertThat(jdbcTemplate.queryForObject("""
+            select count(*) from transaction t
+            join judgment j on j.id = t.current_judgment_id
+            where t.batch_id = ? and t.merchant_category = '카페' and j.verdict = 'AVAILABLE' and j.revision = 2
+            """, Integer.class, batchId)).isEqualTo(300);
+        assertThat(jdbcTemplate.queryForObject("""
+            select count(*) from transaction t
+            join judgment j on j.id = t.current_judgment_id
+            where t.batch_id = ? and t.merchant_category = '편의점' and j.verdict = 'UNAVAILABLE' and j.revision = 2
+            """, Integer.class, batchId)).isEqualTo(300);
+        assertThat(jdbcTemplate.queryForObject("""
+            select count(*) from limit_bucket_entry
+            where user_id = ? and tax_year = 2033 and bucket_code = '접대비' and state = '잠정'
+            """, Integer.class, USER_ID)).isEqualTo(300);
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from user_fact where batch_id = ? and source = 'MEMORY' and evidence = ?",
+            Integer.class, batchId, cafeQuote)).isEqualTo(300);
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from user_fact where batch_id = ? and source = 'MEMORY' and evidence = ?",
+            Integer.class, batchId, convQuote)).isEqualTo(300);
+    }
+
+    @Test
     void invalid_batch_answers_change_nothing() throws Exception {
         UUID cafe = insertTransaction("카페", "스타벅스");
         UUID telecom = insertTransaction("통신", "KT");
