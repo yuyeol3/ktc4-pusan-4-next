@@ -190,7 +190,8 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
     "propose_navigation": ("화면 이동 카드를 만든다.", {"route": {"type": "string", "enum": list(ROUTES)}}),
     "memory": (
         ("사용자가 밝힌 경비나 사업 사실을 기억하거나, 사용자가 부탁하면 기억을 고치거나 지운다. "
-         "기억은 다음 대화와 질문 채우기에 쓰인다. quote 는 이번 사용자 메시지에서 그대로 인용한다. 앞선 대화의 말은 근거가 되지 않는다."),
+         "기억은 다음 대화와 질문 채우기에 쓰인다. quote 는 이번 사용자 메시지에서 그대로 인용한다. 앞선 대화의 말은 근거가 되지 않는다. "
+         "같은 대상의 기억이 이미 있으면 add 하지 않고, 바뀐 내용만 그 ref 로 update 한다."),
         {"op": {"type": "string", "enum": ["add", "update", "delete"]},
          "memory": nullable("string", "update, delete 일 때 고칠 기억 ref. 예: m1"),
          "fact": nullable("string", f"add, update 일 때 기억할 한 줄({FACT_CHARS}자 이하). 사용자가 하지 않은 말을 더하지 않는다"),
