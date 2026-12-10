@@ -425,7 +425,7 @@ class ApiResponseContractTest {
     private static final Set<String> QUESTION_KEYS = Set.of("id", "batchId", "transactionId", "groupKey", "factType",
         "code", "questionText", "options", "status", "answeredFactId", "answer", "createdAt", "answeredAt");
     private static final Set<String> QUESTION_GROUP_KEYS = Set.of("groupKey", "factType", "code", "status", "questionIds",
-        "count", "totalAmount", "questionText", "options", "answer", "bulkAnswerable", "transactions");
+        "count", "totalAmount", "questionText", "options", "answer", "bulkAnswerable", "confirmingValues", "transactions");
     private static final Set<String> QUESTION_GROUP_TRANSACTION_KEYS =
         withTransactionSummary("questionId", "transactionId", "overridden");
     private static final Set<String> CLASSIFICATION_REVIEW_KEYS = Set.of("id", "batchId", "transactionId",

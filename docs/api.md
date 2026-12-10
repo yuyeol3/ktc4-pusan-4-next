@@ -2472,6 +2472,7 @@ Question 개별 항목을 반환한다. `unresolved` 집계는 grouped 여부와
 
       "answer": null,
       "bulkAnswerable": true,
+      "confirmingValues": [],
 
       "transactions": [
         {
@@ -2601,13 +2602,14 @@ merchant_norm
       "groupCount": 12,
       "questionCount": 12,
       "totalAmount": 87000,
-      "awaiting": false
+      "awaiting": false,
+      "confirmingValues": []
     }
   ]
 }
 ```
 
-정렬은 `questionCount DESC, totalAmount DESC, merchant ASC`다. `awaiting = true`인 줄은 소명 대기 거래의 질문이 섞인 그룹들이라 일괄 응답에서 빠지고 건마다 답한다.
+정렬은 `questionCount DESC, totalAmount DESC, merchant ASC`다. `awaiting = true`인 줄은 소명 대기 거래의 질문이 섞인 그룹들이다. `confirmingValues`(불가 추정을 확정하는 답, 예: `["개인"]`)로는 일괄 응답과 비서 카드로 함께 답하고, 그 밖의 답은 건마다 받는다.
 
 ---
 
@@ -2909,9 +2911,10 @@ factType 일치
 ```
 
 제외 대상은 소명 대기 거래의 Question이다. Override를 뺀 최신 자동 판정 revision의 verdict가 `UNAVAILABLE`인데 `PENDING` Question이 남은 Transaction의 Question을 모두 뺀다.
+단 `answer.value`가 그 Question의 불가를 그대로 두는 답(규칙 카드 선택지의 `verdict: 불가`, 예: 주말 식사 「개인」)이면 제외하지 않는다. 추정을 확정할 뿐 풀지 않기 때문이다. 그룹 응답의 `confirmingValues`가 이 값들이다.
 
 - 엔진은 불가가 확정되면 그 거래의 Question을 지우고, 답으로 불가가 풀릴 수 있을 때만 남긴다(`rule-card-fields.md`의 소명 대기). 그래서 이 조건이 소명 대기다. 주말·공휴일 카드(R-311~314)와 생활용품(R-207)이 여기에 해당하고, 같은 구조의 카드가 늘어도 이 조건으로 잡힌다.
-- 일괄 응답에서 빼는 이유: 소명 대기 질문도 일반 카드와 같은 `factType`(`용도`)을 쓴다. 빼지 않으면 「용도 전부 업무미팅」 한 번으로 개인 지출 추정이 소명 없이 모두 풀린다.
+- 일괄 응답에서 빼는 이유: 소명 대기 질문도 일반 카드와 같은 `factType`(`용도`)을 쓴다. 빼지 않으면 「용도 전부 업무미팅」 한 번으로 개인 지출 추정이 소명 없이 모두 풀린다. 「전부 개인」은 풀지 않으므로 함께 답한다.
 - 현재 결과가 아니라 자동 판정을 보는 이유: Override를 해제하면 자동 판정이 다시 현재 결과가 된다.
 - 거래 단위로 빼므로 같은 거래의 다른 Question(예: 증빙유무, 자산여부)도 함께 빠진다. 의도한 동작이다. 소명 답이 「개인」이면 불가가 확정되어 그 Question은 취소되고, 「업무미팅」처럼 불가를 푸는 답이면 거래가 소명 대기에서 벗어나 그 Question도 일괄 응답 대상이 된다.
 
@@ -3224,7 +3227,7 @@ Really 가 대화 중에 사용자가 밝힌 경비·사업 사실을 한 줄로
                 "merchant": "스타벅스 센텀점", "count": 1, "totalAmount": 6500 }] }]
 ```
 
-1. 이 Batch 의 `PENDING` 질문 그룹 중 `bulkAnswerable=true`인 것만 본다. 소명 대기 거래의 질문은 건마다 답해야 해 채우지 않는다(C-5).
+1. 이 Batch 의 `PENDING` 질문 그룹을 본다. 소명 대기 거래의 질문이 섞인 그룹은 불가 추정을 확정하는 답(`confirmingValues`)으로만 채운다. 소명 대기 질문은 컴파일하지 않으므로, 가맹점을 집은 규칙의 값이 같은 `factType` 소명 대기 질문을 확정하는 값이면 그 그룹에도 펼친다(「김밥천국은 개인」 → 주말 김밥천국도 개인). 넓은 규칙은 소명 대기 질문에 쓰지 않는다.
 2. 기억은 저장·수정 시점에 한 번만 규칙 카드의 고정 질문 정의(소명 대기 제외)와 함께 AI 서버(`POST /memory/compile`)로 보내 `user_memory_rule`에 저장해 둔다. 거래 금액, 날짜, 거래 id, 가맹점 목록은 보내지 않는다. pickle 환경에서는 무료 자체 서빙 모델(`pickle-general`)을 써 유료 토큰 한도에 세지 않는다.
 3. 질문 화면 조회 시 이미 컴파일된 기억만 있으면 AI 서버를 부르지 않고 DB 의 `user_memory_rule`만으로 코드 매칭한다(LLM 호출 0회). 아직 컴파일되지 않은 기억(`rules_compiled_at IS NULL`)이 있을 때만 그 기억들만 한 번 컴파일한다.
 4. 컴파일된 규칙 `{memoryId, code, value, merchantKeywords}`를 그룹에 펼친다. `merchantKeywords`가 `null`이면 그 `code` 전체에 쓰는 넓은 규칙(`broad: true`)이다. 기억이 해당 질문 코드의 특정 가맹점 이름을 직접 언급하면 넓은 규칙으로 쓰지 않는다. 한 그룹에 가맹점을 집은 규칙이 있으면 넓은 규칙보다 앞서고, 같은 층의 규칙끼리 값이 다르면 그 그룹은 채우지 않는다.

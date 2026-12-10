@@ -644,6 +644,32 @@ class QuestionAnswerIntegrationTest {
     }
 
     @Test
+    void bulk_answer_that_confirms_the_presumption_also_answers_awaiting_explanation() throws Exception {
+        // given: 평일 김밥천국 하나와 주말 김밥천국 둘(소명 대기)
+        UUID weekday = insertTransaction("음식점", "김밥천국");
+        UUID saturday = insertTransaction("음식점", "김밥천국", 6_500L, "2025-10-11");
+        UUID sunday = insertTransaction("음식점", "김밥천국", 7_000L, "2025-10-12");
+        List.of(weekday, saturday, sunday).forEach(this::judge);
+
+        // when: 「개인」은 주말 식사의 불가 추정을 확정할 뿐이라 소명 대기도 함께 답한다
+        mockMvc.perform(post("/api/v1/questions/bulk-answer").contentType(MediaType.APPLICATION_JSON).content("""
+                {"batchId": "%s", "factType": "용도", "answer": {"value": "개인"},
+                 "merchants": ["김밥천국"], "source": "ASSISTANT"}
+                """.formatted(batchId)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.answeredCount").value(3))
+            .andExpect(jsonPath("$.excludedCount").value(0));
+
+        // then: 셋 다 불가이고 남은 질문이 없다
+        assertThat(List.of(weekday, saturday, sunday)).allSatisfy(id -> assertThat(latestVerdict(id)).isEqualTo("UNAVAILABLE"));
+        assertThat(jdbcTemplate.queryForObject("""
+            select count(*) from question_queue question
+            join judgment on judgment.id = question.judgment_id
+            where judgment.transaction_id in (?, ?, ?) and question.status = 'PENDING'
+            """, Integer.class, weekday, saturday, sunday)).isZero();
+    }
+
+    @Test
     void bulk_answer_waits_for_the_user_lock_before_reading_its_targets() throws Exception {
         // given: 카페 용도 질문. 다른 응답이 사용자 락을 잡은 채 그 질문을 취소하고 아직 커밋하지 않았다
         UUID cafe = insertTransaction("카페", "스타벅스");

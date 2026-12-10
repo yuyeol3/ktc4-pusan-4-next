@@ -14,13 +14,15 @@ public record QuestionSummaryResponse(
     @Schema(description = "질문 그룹 수") int groupCount,
     @Schema(description = "질문 수") int questionCount,
     @Schema(description = "질문이 걸린 거래 금액 합") long totalAmount,
-    @Schema(description = "소명 대기 거래의 질문이 섞인 그룹들. 일괄 응답에서 빠지고 건마다 답한다") boolean awaiting
+    @Schema(description = "소명 대기 거래의 질문이 섞인 그룹들. confirmingValues 밖의 답은 건마다 받는다") boolean awaiting,
+    @Schema(description = "awaiting 이어도 한꺼번에 답할 수 있는 값. 불가 추정을 확정하는 답(예: 주말 식사 개인)이다. "
+        + "awaiting 이 아니면 빈 목록") List<String> confirmingValues
 ) {
 
     static QuestionSummaryResponse from(QuestionSummary summary) {
         return new QuestionSummaryResponse(summary.code(), summary.factType(), summary.questionText(), summary.options(),
             summary.merchant(), summary.groupCount(), summary.questionCount(), summary.totalAmount(),
-            summary.awaiting());
+            summary.awaiting(), summary.confirmingValues());
     }
 
     public record Page(List<QuestionSummaryResponse> items) {

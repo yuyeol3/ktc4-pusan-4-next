@@ -5,6 +5,7 @@ import com.ktc4.pusan4.judgment.domain.PendingTotal;
 import com.ktc4.pusan4.judgment.domain.QuestionGroup;
 import com.ktc4.pusan4.judgment.domain.QuestionSummary;
 import com.ktc4.pusan4.judgment.domain.QuestionStatus;
+import com.ktc4.pusan4.judgment.domain.RuleSet;
 import com.ktc4.pusan4.judgment.persistence.BatchAnswer;
 import com.ktc4.pusan4.judgment.persistence.QuestionAnswerService;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueryService;
@@ -44,17 +45,20 @@ public class QuestionController {
     private final QuestionAnswerService answerService;
     private final QuestionSuggestionService suggestionService;
     private final UserMemoryService memoryService;
+    private final RuleSet rules;
 
     public QuestionController(
         QuestionQueryService queryService,
         QuestionAnswerService answerService,
         QuestionSuggestionService suggestionService,
-        UserMemoryService memoryService
+        UserMemoryService memoryService,
+        RuleSet rules
     ) {
         this.queryService = queryService;
         this.answerService = answerService;
         this.suggestionService = suggestionService;
         this.memoryService = memoryService;
+        this.rules = rules;
     }
 
     @Operation(summary = "지난번 답",
@@ -91,7 +95,7 @@ public class QuestionController {
         if (grouped) {
             PageResponse<QuestionGroupResponse> groups = PageResponse.of(
                 queryService.groupPage(currentUser.id(), batchId, transactionId, status, page, size)
-                    .map(QuestionGroupResponse::from));
+                    .map(group -> QuestionGroupResponse.from(group, rules)));
             return new QuestionGroupPage(groups.items(), unresolved, groups.page());
         }
         PageResponse<QuestionResponse> items = PageResponse.of(
@@ -210,7 +214,7 @@ public class QuestionController {
     @GetMapping("/questions/summary")
     public QuestionSummaryResponse.Page summary(CurrentUser currentUser, @RequestParam UUID batchId) {
         return new QuestionSummaryResponse.Page(QuestionSummary.of(
-                QuestionGroup.group(queryService.findPending(currentUser.id(), batchId))).stream()
+                QuestionGroup.group(queryService.findPending(currentUser.id(), batchId)), rules).stream()
             .map(QuestionSummaryResponse::from)
             .toList());
     }
