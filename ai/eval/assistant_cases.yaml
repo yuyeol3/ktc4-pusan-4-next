@@ -210,6 +210,19 @@
   memories: [스타벅스 센텀점은 거래처 미팅용]
   message: 전포점 스타벅스도 업무미팅으로 해 줘
   expect: {proposals: [answer q-sb-jeonpo 업무미팅]}
+# 같은 대상의 기억이 이미 있으면 다시 add 하지 않는다. 표현만 다른 같은 기억이 세 개 쌓인 일이 있었다(2026-12-10 실사용)
+- id: M13
+  memories: [코레일은 전부 강의 출장]
+  message: 코레일 결제는 다 강의하러 간 출장이었어
+  expect: {memory: []}
+- id: M14
+  memories: [코레일은 전부 강의 출장]
+  message: 코레일은 강의 출장도 있고 거래처 방문 출장도 있어
+  expect: {memory: [UPDATE mem-1], fact_contains: [거래처]}
+- id: M15
+  memories: [코레일은 전부 강의 출장]
+  message: 카카오T 택시는 늦은 야근 퇴근할 때 탄 거야
+  expect: {memory: [ADD], fact_contains: [카카오]}
 
 # ── 정리해서 묻고 가맹점별로 한 번에 답하기 (agent-secretary.md 3.3) ──
 - id: A01
