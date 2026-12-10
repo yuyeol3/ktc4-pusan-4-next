@@ -1,6 +1,5 @@
 package com.ktc4.pusan4.judgment.persistence;
 
-import com.ktc4.pusan4.judgment.limit.LimitAllocation;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -40,29 +39,6 @@ class LimitBucketEntryEntity {
     private String state;
 
     protected LimitBucketEntryEntity() {
-    }
-
-    LimitBucketEntryEntity(
-        UUID userId,
-        int taxYear,
-        String bucketCode,
-        LimitAllocation allocation
-    ) {
-        this.userId = userId;
-        this.taxYear = taxYear;
-        this.bucketCode = bucketCode;
-        this.judgmentId = allocation.judgmentId();
-        updateProvisional(allocation);
-    }
-
-    UUID judgmentId() {
-        return judgmentId;
-    }
-
-    void updateProvisional(LimitAllocation allocation) {
-        this.taggedAmount = allocation.taggedAmount();
-        this.allowedAmount = allocation.allowedAmount();
-        this.state = "잠정";
     }
 
     void finalizeEntry() {

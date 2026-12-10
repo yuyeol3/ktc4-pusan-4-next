@@ -9,6 +9,7 @@ import com.ktc4.pusan4.judgment.domain.QuestionGroup;
 import com.ktc4.pusan4.judgment.domain.QuestionStatus;
 import com.ktc4.pusan4.judgment.domain.UserFact;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepository.AnswerTarget;
+import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepository.SiblingRef;
 import com.ktc4.pusan4.shared.api.ApiException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -253,10 +255,10 @@ public class QuestionAnswerService {
         if (items.isEmpty()) {
             return List.of();
         }
-        Map<List<String>, List<AnswerTarget>> siblingsByKey = questionRepository.findNonCanceledInBatch(batchId)
+        Map<List<String>, List<SiblingRef>> siblingsByKey = questionRepository.findNonCanceledRefsInBatch(batchId)
             .stream()
             .collect(Collectors.groupingBy(
-                target -> List.of(target.question().groupKey(), target.question().factType())));
+                ref -> List.of(ref.groupKey(), ref.factType())));
         Map<String, List<UUID>> merchantTargets = new HashMap<>();
         for (AnswerToRecord item : items) {
             if (item.groupKey().startsWith(MERCHANT_SCOPE)) {
@@ -272,21 +274,26 @@ public class QuestionAnswerService {
                 item.evidence()))
             .toList());
         OffsetDateTime now = OffsetDateTime.now(clock);
+        Map<UUID, UUID> factIdByQuestionId = new LinkedHashMap<>();
         List<Answered> answered = new ArrayList<>(items.size());
         for (int i = 0; i < items.size(); i++) {
             AnswerToRecord item = items.get(i);
             UUID factId = factIds.get(i);
-            List<AnswerTarget> siblings = siblingsByKey.getOrDefault(
+            List<SiblingRef> siblings = siblingsByKey.getOrDefault(
                 List.of(item.groupKey(), item.factType()), List.of());
-            siblings.forEach(sibling -> sibling.question().recordAnswer(factId, now));
             Set<UUID> targets = new HashSet<>();
-            siblings.forEach(sibling -> targets.add(sibling.transactionId()));
+            for (SiblingRef sibling : siblings) {
+                factIdByQuestionId.put(sibling.questionId(), factId);
+                targets.add(sibling.transactionId());
+            }
             if (item.groupKey().startsWith(MERCHANT_SCOPE)) {
                 targets.addAll(merchantTargets.getOrDefault(
                     item.groupKey().substring(MERCHANT_SCOPE.length()), List.of()));
             }
-            answered.add(new Answered(factId, siblings.size(), targets, contextVersion(siblings)));
+            int version = siblings.stream().mapToInt(SiblingRef::contextVersion).max().orElseThrow();
+            answered.add(new Answered(factId, siblings.size(), targets, version));
         }
+        questionRepository.recordAnswers(factIdByQuestionId, now);
         // 새 UserFact 와 ANSWERED 전환을 DB 에 반영하고 영속성 컨텍스트를 비워 재판정 쿼리가 밀리지 않게 한다.
         questionRepository.flushAndClear();
         return answered;
