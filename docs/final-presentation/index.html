@@ -97,6 +97,19 @@ kbd{font-family:var(--sans);font-size:13px;border:1px solid var(--line);border-b
 .reason h3{margin:6px 0 10px;font-size:22px}
 .reason p{font-size:16.5px}
 
+/* 세무사 미팅 */
+.key{font-size:24px;line-height:1.5;color:var(--ink);font-weight:700;margin:-12px 0 28px;padding-left:20px;border-left:4px solid var(--accent)}
+.key small{display:block;font-size:14px;font-weight:400;color:var(--muted);margin-top:4px}
+.meets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.meet img{width:100%;aspect-ratio:21/9;object-fit:cover;display:block;border-radius:14px;border:1px solid var(--line)}
+.meet h3{margin-top:14px;font-size:19px}
+.meet .sub{font-size:14.5px;color:var(--muted)}
+.heard{list-style:none;padding:0;margin-top:10px;border-top:2px solid var(--rule)}
+.heard li{padding:10px 0;border-bottom:1px solid var(--line);font-size:15px;line-height:1.55}
+.heard q{display:block;color:var(--ink);font-weight:700;quotes:"\201C" "\201D"}
+.heard span{display:block;color:var(--ink2);margin-top:2px}
+.heard span::before{content:"→ ";color:var(--accent);font-weight:700}
+
 /* 구조 */
 .lanes{display:grid;gap:14px}
 .lane{border:1px solid var(--line);border-radius:20px;padding:22px 26px}
@@ -212,7 +225,9 @@ td .from{color:var(--deny)}
 .mean .box p{font-size:16px}
 .mean .box .ev{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:14.5px;color:var(--muted)}
 .limits{border-top:2px solid var(--rule)}
-.limits td:first-child{width:150px}
+.limits td:first-child{width:170px}
+.mtag{display:block;font-size:12px;font-weight:700;color:var(--accent-hover);margin-top:2px}
+.limits td{padding-top:10px;padding-bottom:10px;font-size:15.5px}
 
 /* 끝 */
 .end .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:56px;align-items:end}
@@ -221,6 +236,12 @@ td .from{color:var(--deny)}
 .team{list-style:none;padding:0;border-top:2px solid var(--rule)}
 .team li{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}
 .team b{color:var(--ink)}
+.team:not(.crew) li{font-size:20px;padding:14px 0}
+.team-label{font-size:14px;font-weight:700;color:var(--muted);margin-bottom:8px}
+.team.crew{border-top-width:1px;border-top-color:var(--line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
+.team.crew li{font-size:15px;padding:10px 0}
+.team.crew b{color:var(--ink2);font-weight:700}
+.team.crew span{color:var(--muted)}
 .links{margin-top:22px;display:grid;gap:6px;font-size:15px}
 
 /* 슬라이드쇼: 한 번에 한 장. 화면보다 크면 줄여서 맞춘다 */
@@ -238,7 +259,7 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
 @media (max-width:980px){
   :root{--gutter:20px}
   .hero .wrap,.demo,.mem,.trust,.perf,.end .wrap{grid-template-columns:minmax(0,1fr)}
-  .g3,.g4,.rules,.mean,.shots,.done{grid-template-columns:minmax(0,1fr)}
+  .g3,.g4,.rules,.mean,.shots,.done,.meets{grid-template-columns:minmax(0,1fr)}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .stat:nth-child(3){padding-left:0;border-left:0}
   .flow{grid-auto-flow:row;gap:22px}
@@ -368,6 +389,39 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
   </div>
 </section>
 
+<!-- 1. 세무사 미팅 -->
+<section aria-labelledby="t-meet">
+  <div class="wrap">
+    <div class="head">
+      <span class="part">1. 현장 검증</span>
+      <h2 id="t-meet">현직 세무사 두 분에게<br>직접 물었습니다</h2>
+    </div>
+    <p class="key">yes or no로 딱 떨어지지 않는 애매한 '세모'를 얼마나 잘 처리하느냐가 핵심이다<small>1차 미팅. 기존 회계 프로그램은 200건 중 30%쯤이 세모로 나오는데, 그 근거가 글로 남지 않는다고 했습니다</small></p>
+    <div class="meets">
+      <div class="meet">
+        <img src="img/meeting-1.jpg" alt="세무사 1차 미팅. 세무사님과 주변 손님 얼굴은 가렸습니다">
+        <h3>1차 · 판정 기준을 만들기 전에</h3>
+        <p class="sub">질문 16개를 미리 보내고, 만나서 답을 들었습니다</p>
+        <ul class="heard">
+          <li><q>주말에 쓴 건 웬만하면 안 된다. 더 엄격하게 봐야 한다</q><span>주말 규칙 카드(R-311~R-314): 바로 끝내지 않고 업무 관련인지 되묻기</span></li>
+          <li><q>집과 일하는 공간이 섞여 있으면 거의 인정되지 않는다</q><span>수도광열·임차료 카드에 작업 공간이 나뉘는지 묻고, 비율은 지어내지 않음</span></li>
+          <li><q>세모만 모아서 주면 도움이 된다</q><span>확인 필요 건마다 이유, 되묻기 질문, 조문을 붙여 세무사에게 넘김</span></li>
+        </ul>
+      </div>
+      <div class="meet">
+        <img src="img/meeting-2.jpg" style="object-position:50% 90%" alt="세무사 2차 미팅. 세무사님 얼굴은 가렸습니다">
+        <h3>2차 · 서비스를 만든 뒤</h3>
+        <p class="sub">만든 서비스를 보여 드리고 실무 관점의 의견을 들었습니다</p>
+        <ul class="heard">
+          <li><q>된다, 안 된다만 주면 세무사에게는 쓸모가 없다. 항목별로 나눠 달라</q><span>계정과목별 경비 가능 금액과 CSV 내보내기</span></li>
+          <li><q>월별 청구 명세서는 증빙이 안 되고, 카드사에서 받은 이용내역은 된다</q><span>승인내역만 받고, 청구내역이면 막고 받는 법을 안내</span></li>
+          <li><q>애매한 건은 사용자가 고르게 하고, 참고용임을 분명히</q><span>모든 판정은 사용자가 뒤집을 수 있고, 세액을 확정하지 않음</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- 2. 구조 -->
 <section aria-labelledby="t-arch">
   <div class="wrap">
@@ -481,9 +535,10 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
     <table>
       <thead><tr><th style="width:38%">지적·문제</th><th>한 일</th><th style="width:120px">PR</th></tr></thead>
       <tbody>
-        <tr><td><b>"비용 처리 근거를 사용자가 직접 입력해야 한다"</b><br><span class="muted">"에이전틱 플로우가 제한적이다"</span></td><td>Really가 대화에서 들은 사실을 기억하고, 그걸 근거로 질문을 채웁니다. 여러 가맹점 답은 대화로 한 번에 정리합니다</td><td class="pr">#22 #23 #25</td></tr>
-        <tr><td><b>"한글 금액은 검증을 피해 가고, 제안 카드 문구는 검증 없이 나간다"</b></td><td>'삼십만 원'도 원 단위로 바꿔 도구 결과와 대조하고, 세무사에게 넘길 질문 카드도 같은 검사를 거칩니다</td><td class="pr">#3</td></tr>
-        <tr><td><b>1만 건을 올리자 판정이 느리고 화면이 멈춤</b></td><td>판정·답변을 묶음 단위 쿼리로 바꾸고, 1만 칸 격자는 다시 그리지 않게</td><td class="pr">#2 #19 #21 #24 #26 #28</td></tr>
+        <tr><td><b>"에이전틱한 플로우가 제한적임. 비용 처리 근거를 사용자가 직접 입력해야 함"</b></td><td>Really가 대화에서 들은 사실을 기억하고, 그걸 근거로 질문을 채웁니다. 여러 가맹점 답은 대화로 한 번에 정리합니다</td><td class="pr">#22 #23 #25</td></tr>
+        <tr><td><b>"답변 본문에 적용한 숫자와 조문 검사가 제안에는 적용되지 않음"</b><br><span class="muted">"'삼십만 원' 등 한글 금액 표기를 정규화"</span></td><td>세무사에게 넘길 질문 카드도 답변과 같은 숫자·조문 검사를 거칩니다. '삼십만 원'도 원 단위로 바꿔 대조하고, 그 케이스를 테스트에 넣었습니다</td><td class="pr">#3</td></tr>
+        <tr><td><b>"클라이언트가 전달하는 대화 이력에 대한 검증이 미흡"</b></td><td>기억에 남기는 문장은 이번 턴 메시지와만 대조하고, 브라우저가 보낸 이력은 근거로 쓰지 않습니다. 이력 자체의 검증은 남았습니다</td><td class="pr">#22</td></tr>
+        <tr><td><b>1만 건을 올리자 판정이 느리고 화면이 멈춤</b><br><span class="muted">실서버에서 직접 찾은 문제</span></td><td>판정·답변을 묶음 단위 쿼리로 바꾸고, 1만 칸 격자는 다시 그리지 않게</td><td class="pr">#2 #19 #21 #24 #26 #28</td></tr>
       </tbody>
     </table>
   </div>
@@ -603,9 +658,10 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
     <div class="mean">
       <div class="box"><h3>틀리면 안 되는 곳에서 AI를 쓰는 방법</h3><p>LLM을 판정 밖에 두고 결정론적 엔진이 판정하게 했습니다. AI는 분류 후보, 설명, 규칙 초안처럼 사람이 확인하는 자리에만 둡니다.</p><p class="ev">같은 입력이면 같은 결과. 평가셋 60건으로 회귀를 막습니다</p></div>
       <div class="box"><h3>근거를 지어내지 않는 판정</h3><p>조문 번호는 규칙 카드에 고정하고, 원문은 결제일에 시행된 판을 DB에서 꺼냅니다. 근거가 없으면 판정 대신 질문을 남깁니다.</p><p class="ev">현행 조문 4,944행, 지난 시행판 6,404행</p></div>
-      <div class="box"><h3>실무 기준에 맞춘 판정</h3><p>현직 세무사의 답을 규칙 카드로 옮겼습니다. 주말·공휴일 식대, 혼자 쓴 카페 비용처럼 추측으로는 정하기 어려운 기준입니다.</p><p class="ev">세무사 질의 16문항, 규칙 카드 53장</p></div>
+      <div class="box"><h3>실무 기준에 맞춘 판정</h3><p>현직 세무사의 답을 규칙 카드로 옮겼습니다. 주말·공휴일 식대, 혼자 쓴 카페 비용처럼 추측으로는 정하기 어려운 기준입니다.</p><p class="ev">세무사 미팅 2회(1차 질의 16문항), 규칙 카드 53장</p></div>
       <div class="box"><h3>피드백을 측정으로 풀었다</h3><p>"직접 입력이 많다"는 지적을 66%라는 숫자로 바꾼 뒤 기억 기능을 만들었고, "느리다"는 체감을 DB 왕복 수로 바꾼 뒤 고쳤습니다.</p><p class="ev">카테캠 이후 PR 28개, 바꾼 곳마다 테스트로 고정</p></div>
     </div>
+    <p class="quote" style="margin-top:36px;font-size:22px">'판정은 규칙 엔진이, AI는 분류 후보, 설명, 규칙 초안만 담당'이라는 원칙을 일관되게 유지함<small>카테캠 최종 평가 멘토 총평의 강점</small></p>
   </div>
 </section>
 
@@ -614,15 +670,16 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
   <div class="wrap">
     <div class="head">
       <span class="part">4. 한계</span>
-      <h2 id="t-limits">아직 못 한 것, 확인하지 못한 것</h2>
+      <h2 id="t-limits">서비스가 아직 못 하는 것</h2>
     </div>
     <table class="limits">
       <tbody>
-        <tr><td><b>범위</b></td><td>IT 1인 사업자(940909)와 KB·IBK 두 카드사만 다룹니다. 다른 업종과 카드사는 규칙 카드와 파서를 새로 만들어야 합니다.</td></tr>
-        <tr><td><b>평가 규모</b></td><td>판정 평가셋은 60건, 분류 정확도는 139건으로만 쟀고 회차마다 0.03~0.05 흔들립니다. 실모델 평가는 LLM 예산(총 10달러) 때문에 필요한 시나리오만 돌렸습니다.</td></tr>
-        <tr><td><b>기억의 위험</b></td><td>넓은 기억이 엉뚱한 결제에 적용될 수 있어 미리 체크하지 않는 것으로 막고 있습니다. 사실 두 개를 한 줄로 합쳐 기억하는 문제는 남아 있습니다.</td></tr>
-        <tr><td><b>대량 처리</b></td><td>수천 건을 한 번에 적용할 때의 체감 시간은 실서버에서 아직 재지 못했습니다. 수만 건이면 재판정을 비동기로 떼어야 할 수 있습니다.</td></tr>
-        <tr><td><b>법적 위치</b></td><td>판정은 참고용 정보입니다. 세무사를 대신하지 않고, 넘길 자료와 질문 목록을 정리하는 도구입니다.</td></tr>
+        <tr><td><b>대상 범위</b></td><td>IT 1인 사업자(940909)와 KB·IBK 두 카드사만 다룹니다. 다른 업종과 카드사는 규칙 카드와 파서를 새로 만들어야 합니다.</td></tr>
+        <tr><td><b>카드 밖 경비</b></td><td>카드 승인내역만 읽습니다. 통장, 세금계산서, 현금영수증으로 나가는 임차료, 인건비, 대출이자 같은 경비는 판정하지 못합니다.</td></tr>
+        <tr><td><b>품목을 모름</b></td><td>카드 내역에는 가맹점만 있고 품목이 없습니다. 쿠팡처럼 업무용과 개인용이 한 결제에 섞이면 사용자에게 물을 수밖에 없습니다.</td></tr>
+        <tr><td><b>근거 추론</b><span class="mtag">멘토 지적</span></td><td>캘린더나 노션의 미팅 기록에서 근거를 추론하지 못합니다. 지금은 대화에서 들은 사실만 근거로 씁니다.</td></tr>
+        <tr><td><b>기억의 위험</b></td><td>"카페는 거의 다 미팅"처럼 넓은 기억은 엉뚱한 결제에 적용될 수 있어, 미리 체크하지 않는 것으로만 막고 있습니다.</td></tr>
+        <tr><td><b>세무사 프로그램</b></td><td>세무사가 쓰는 회계 프로그램(세무사랑, 위하고, 더존)과 연동하지 않습니다. 결과는 CSV로 옮겨 붙여야 합니다.</td></tr>
       </tbody>
     </table>
   </div>
@@ -641,14 +698,20 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
         <a href="https://github.com/yuyeol3/ktc4-pusan-4-next" target="_blank" rel="noopener">github.com/yuyeol3/ktc4-pusan-4-next</a>
       </div>
     </div>
-    <ul class="team">
-      <li><b>정현빈</b><span>PM</span></li>
-      <li><b>최유렬</b><span>BE 리드</span></li>
-      <li><b>강민규</b><span>AI 리드</span></li>
-      <li><b>이치오</b><span>FE 리드</span></li>
-      <li><b>홍성진</b><span>BE · 플래너</span></li>
-      <li><b>이재성</b><span>FE · 메이커</span></li>
-    </ul>
+    <div>
+      <p class="team-label">발표</p>
+      <ul class="team">
+        <li><b>강민규</b><span>AI 리드</span></li>
+        <li><b>최유렬</b><span>BE 리드</span></li>
+      </ul>
+      <p class="team-label" style="margin-top:32px">카카오테크 캠퍼스에서 함께한 팀원</p>
+      <ul class="team crew">
+        <li><b>정현빈</b><span>PM</span></li>
+        <li><b>이치오</b><span>FE 리드</span></li>
+        <li><b>홍성진</b><span>BE · 플래너</span></li>
+        <li><b>이재성</b><span>FE · 메이커</span></li>
+      </ul>
+    </div>
   </div>
 </section>
 
