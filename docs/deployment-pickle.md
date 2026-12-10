@@ -7,7 +7,7 @@ AWS 운영(docs/deployment.md)이 끝나 부산대 pickle VM 에 임시로 올�
 | | AWS 운영 | pickle |
 |---|---|---|
 | 서버 | EC2 t3.medium(2 vCPU, 4 GiB) | VM 1 vCPU, 2 GiB, 디스크 32 GiB, 2026-12-28 까지 |
-| 배포 | release push → ECR → SSM → blue/green | develop push → GHCR → VM 이 2분마다 가져가 `up.sh`(아래 자동 배포) |
+| 배포 | release push → ECR → SSM → blue/green | develop push → GHCR → VM 이 30초마다 가져가 `up.sh`(아래 자동 배포) |
 | TLS | Caddy 가 인증서 발급 | pickle 플랫폼 서브도메인이 https 를 끝내고 VM 의 HTTP 포트(`WEB_PORT`)로 넘긴다 |
 | 로그, 백업, 모니터링 | CloudWatch, S3 | json-file 만. 백업과 모니터링 없음 |
 | LLM | 캠프 게이트웨이 | pickle 게이트웨이 `https://llm.pcl.kr/v1`(유료 모델 총액 한도가 있다) |
@@ -46,7 +46,7 @@ OC 에 행정규칙 **목록과 본문**이 둘 다 신청되어 있어야 한�
 ## 자동 배포 (VM 이 가져가는 방식)
 
 `develop` 에 push 되면 `.github/workflows/pickle-images.yml` 이 backend, ai, web, postgres 이미지를 빌드해
-`ghcr.io/<owner>/<repo>/<이름>:<커밋 SHA>` 로 올린다. VM 의 systemd 타이머가 2분마다 `deploy/pickle/poll.sh` 를 돌려
+`ghcr.io/<owner>/<repo>/<이름>:<커밋 SHA>` 로 올린다. VM 의 systemd 타이머가 30초마다 `deploy/pickle/poll.sh` 를 돌려
 `develop` 의 새 커밋을 보고, 그 커밋의 이미지 네 개가 모두 있으면 받아서 `up.sh` 로 띄운다. 이미지가 아직 없으면(빌드 중)
 다음 차례에 다시 본다. VM 으로 들어오는 경로(SSH 포트포워딩 등)가 필요 없다.
 

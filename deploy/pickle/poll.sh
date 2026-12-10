@@ -12,9 +12,13 @@ current_file=/opt/ktc4/current-sha
 exec 9>/run/lock/ktc4-pickle.lock
 flock -n 9 || exit 0
 
+current=$(cat "$current_file" 2>/dev/null || true)
+remote_line=$(git -C "$repo" ls-remote origin "refs/heads/$branch")
+remote_sha=${remote_line%%[[:space:]]*}
+[[ -z $remote_sha || $remote_sha == "$current" ]] && exit 0
+
 git -C "$repo" fetch -q --depth 50 origin "$branch"
 sha=$(git -C "$repo" rev-parse FETCH_HEAD)
-current=$(cat "$current_file" 2>/dev/null || true)
 [[ $sha == "$current" ]] && exit 0
 
 # 문서만 바뀌었으면 다시 띄우지 않는다. 다시 띄우면 backend 가 뜨는 15~30초 동안 사이트가 끊긴다.
