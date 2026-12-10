@@ -3,6 +3,7 @@ package com.ktc4.pusan4.judgment.api;
 import com.ktc4.pusan4.judgment.domain.AnswerSource;
 import com.ktc4.pusan4.judgment.domain.PendingTotal;
 import com.ktc4.pusan4.judgment.domain.QuestionGroup;
+import com.ktc4.pusan4.judgment.domain.QuestionScope;
 import com.ktc4.pusan4.judgment.domain.QuestionSummary;
 import com.ktc4.pusan4.judgment.domain.QuestionStatus;
 import com.ktc4.pusan4.judgment.domain.RuleSet;
@@ -23,6 +24,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -180,7 +182,8 @@ public class QuestionController {
             throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "요청 값이 올바르지 않습니다.");
         }
         return BulkAnswerResponse.from(answerService.bulkAnswer(currentUser.id(), request.batchId(), request.factType(),
-            request.answer().value(), request.merchants() == null ? null : Set.copyOf(request.merchants())));
+            request.answer().value(), request.merchants() == null ? null : Set.copyOf(request.merchants()),
+            request.scope() == null ? QuestionScope.ALL : request.scope().toDomain()));
     }
 
     @Operation(summary = "여러 질문 그룹 묶음 응답",
@@ -210,11 +213,19 @@ public class QuestionController {
 
     @Operation(summary = "남은 질문 집계",
         description = "이 Batch 의 PENDING 질문을 질문 코드, 가맹점(merchantNorm), 소명 대기 여부별로 센다. 건수가 많은 순. "
-            + "비서가 페이지를 넘기지 않고 묶어서 묻는 데 쓴다. 남의 Batch 면 빈 목록이다. api.md 3.9 질문 집계")
+            + "비서가 페이지를 넘기지 않고 묶어서 묻는 데 쓴다. 남의 Batch 면 빈 목록이다. "
+            + "범위(days·from·to·minAmount·maxAmount)를 주면 거래가 모두 범위 안인 그룹만 센다(일괄 응답의 scope 와 같다). "
+            + "api.md 3.9 질문 집계")
     @GetMapping("/questions/summary")
-    public QuestionSummaryResponse.Page summary(CurrentUser currentUser, @RequestParam UUID batchId) {
+    public QuestionSummaryResponse.Page summary(
+        CurrentUser currentUser,
+        @RequestParam UUID batchId,
+        @ParameterObject @Valid BulkAnswerRequest.Scope scope
+    ) {
+        QuestionScope range = scope == null ? QuestionScope.ALL : scope.toDomain();
         return new QuestionSummaryResponse.Page(QuestionSummary.of(
-                QuestionGroup.group(queryService.findPending(currentUser.id(), batchId)), rules).stream()
+                QuestionGroup.group(queryService.findPending(currentUser.id(), batchId)).stream()
+                    .filter(range::covers).toList(), rules).stream()
             .map(QuestionSummaryResponse::from)
             .toList());
     }

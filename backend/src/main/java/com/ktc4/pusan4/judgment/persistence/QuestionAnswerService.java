@@ -6,6 +6,7 @@ import com.ktc4.pusan4.judgment.domain.JudgmentOriginType;
 import com.ktc4.pusan4.judgment.domain.PendingTotal;
 import com.ktc4.pusan4.judgment.domain.Question;
 import com.ktc4.pusan4.judgment.domain.QuestionGroup;
+import com.ktc4.pusan4.judgment.domain.QuestionScope;
 import com.ktc4.pusan4.judgment.domain.QuestionStatus;
 import com.ktc4.pusan4.judgment.domain.RuleSet;
 import com.ktc4.pusan4.judgment.domain.UserFact;
@@ -147,15 +148,18 @@ public class QuestionAnswerService {
      */
     @Transactional
     public BulkAnswerResult bulkAnswer(UUID userId, UUID batchId, String factType, String value) {
-        return bulkAnswer(userId, batchId, factType, value, null);
+        return bulkAnswer(userId, batchId, factType, value, null, QuestionScope.ALL);
     }
 
     /**
      * merchants 가 있으면 그 가맹점(merchantNorm)의 그룹만 답하고 출처를 ASSISTANT 로 남긴다. 사용자가 가맹점을 집어
-     * 말한 답을 비서 카드로 적용하는 경로다(agent-secretary.md 3.3). 범위 밖 그룹은 skippedCount 로 센다.
+     * 말한 답을 비서 카드로 적용하는 경로다(agent-secretary.md 3.3). scope 는 요일·기간·금액 범위이고, 거래가 모두 범위 안인
+     * 그룹만 답한다. 가맹점·범위 밖 그룹은 skippedCount 로 센다.
      */
     @Transactional
-    public BulkAnswerResult bulkAnswer(UUID userId, UUID batchId, String factType, String value, Set<String> merchants) {
+    public BulkAnswerResult bulkAnswer(
+        UUID userId, UUID batchId, String factType, String value, Set<String> merchants, QuestionScope scope
+    ) {
         // 대상을 읽기 전에 사용자 락을 잡는다. 락 없이 읽으면 그사이 단건 응답이 대상 질문을 취소해 기록할 질문이 사라진다.
         limitSettlement.lockUser(userId);
         if (!batchRepository.existsByIdAndUserId(batchId, userId)) {
@@ -172,6 +176,7 @@ public class QuestionAnswerService {
         List<QuestionGroup> sameType = pending.stream()
             .filter(group -> group.factType().equals(factType))
             .filter(group -> merchants == null || merchants.contains(group.merchant()))
+            .filter(scope::covers)
             .toList();
         AnswerSource source = merchants == null ? AnswerSource.BULK : AnswerSource.ASSISTANT;
         List<QuestionGroup> targets = sameType.stream().filter(group -> group.bulkAnswerable(value, rules)).toList();

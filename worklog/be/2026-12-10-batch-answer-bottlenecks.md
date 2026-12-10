@@ -125,3 +125,31 @@
 ## 23:20 거래 집계 API 를 API Tree 와 계약 테스트에 더함
 
 - CI 의 `ApiContractIntegrationTest` 가 스웨거에만 있는 `GET /transactions/stats` 로 실패했다. api.md API Tree 와 테스트의 엔드포인트 목록에 더했다. 로컬에서 그 테스트 2개 통과
+
+## 23:45 일괄 답 범위(요일·기간·금액)
+
+- 브랜치: feature/answer-scope
+- 주요파일: QuestionScope.java, QuestionAnswerService.java, ai/assistant/tools.py, frontend/src/components/assistant/logic.ts
+
+### 한 일
+
+- `POST /questions/bulk-answer` 에 `scope`(days·from·to·minAmount·maxAmount), `GET /questions/summary` 에 같은 쿼리. 거래가 모두 범위 안인 그룹만 답하거나 센다
+- Really `propose_answers` 항목과 `propose_bulk_answer` 에 범위. 범위 없이 담으면 카드에 「(주말 N건 포함)」을 붙인다
+- 프론트 카드 적용이 범위째 보내고, 범위가 다르면 같은 답이어도 따로 보낸다. 목업도 범위를 따른다
+
+### 왜 이렇게 했나
+
+- 배포 뒤 실사용에서 「김밥천국 주말 결제는 전부 개인」에 Really 가 김밥천국 473건 카드를 만들었다. 평일 건으로 보이는 314건이 섞였다(앞서 본 평일 314 + 주말 159 와 같은 수. DB 로 다시 세지는 못함). 카드와 서버가 가맹점·질문 종류로만 대상을 골랐다
+- 처음엔 「소명 대기만」 표시를 생각했으나, 사용자는 요일·기간·금액으로 말하고 소명 대기는 내부 상태라 일반 범위로 했다(사용자 제안)
+- 「주말」 낱말이 있는데 범위가 없으면 거절하는 장치는 두지 않았다. 「주말이든 평일이든 다」를 막고 「토요일」은 놓친다(사용자 결정). 대신 카드에 주말 건수를 보여 [적용] 전에 알아채게 한다
+- 답은 그룹마다 하나라 범위에 걸친 그룹(가맹점 단위)은 뺀다
+
+### 확인
+
+- BE 단위·PMD·CPD 통과(`QuestionScopeTest` 3). 통합 `QuestionAnswerIntegrationTest` 39, `ApiContract` 2, `AssistantToolScope` 26. 범위 필터를 빼면 새 통합 테스트가 3건 답해 실패하는 것을 봤다
+- AI pytest 325, ruff. FE typecheck·lint·check:tokens, vitest 419
+
+### 남은 것 · 아는 문제
+
+- 실모델이 범위를 채우는지는 배포 뒤 한두 턴으로 본다
+- 기억으로 채우기(`MemorySuggestionService`)는 범위를 모른다. 「주말 김밥천국은 개인」 기억이 평일 그룹 제안에도 걸릴 수 있다

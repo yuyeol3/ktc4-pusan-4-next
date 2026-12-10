@@ -5,6 +5,7 @@
 
 import copy
 import math
+from datetime import date
 from urllib.error import HTTPError
 
 BATCH = "b-2026-09"
@@ -109,6 +110,16 @@ def page(items: list, number: int = 0, size: int = 20) -> dict:
                                      "totalPages": math.ceil(len(items) / size), "hasNext": (number + 1) * size < len(items)}}
 
 
+
+def inside(t: dict, scope: dict) -> bool:
+    """거래가 일괄 답 범위(api.md 3.11 scope) 안인지. QuestionScope.java 와 같다."""
+    d = t["approvedAt"]
+    weekend = date.fromisoformat(d).weekday() >= 5
+    return (("days" not in scope or weekend == (scope["days"] == "WEEKEND"))
+            and ("from" not in scope or d >= scope["from"]) and ("to" not in scope or d <= scope["to"])
+            and ("minAmount" not in scope or t["amount"] >= int(scope["minAmount"]))
+            and ("maxAmount" not in scope or t["amount"] <= int(scope["maxAmount"])))
+
 class FakeBackend:
     """BackendClient 와 같은 get(path, **params) 를 갖는다. 데이터를 인스턴스에 복사해 두어 테스트가 바꿔도 된다."""
 
@@ -139,11 +150,15 @@ class FakeBackend:
                                                                   "merchantCategory", "amount", "installmentMonths")}}]})
         return groups
 
-    def _summary(self) -> list[dict]:
-        """GET /questions/summary 모양. QuestionSummary.java 와 같이 코드, 가맹점, 소명 대기별로 묶어 건수 순으로 준다."""
+    def _summary(self, p: dict | None = None) -> list[dict]:
+        """GET /questions/summary 모양. QuestionSummary.java 와 같이 코드, 가맹점, 소명 대기별로 묶어 건수 순으로 준다.
+        범위(days·from·to·minAmount·maxAmount)를 주면 거래가 모두 범위 안인 그룹만 센다(QuestionScope.java)."""
+        p = p or {}
         code_of = {(s["groupKey"], s["factType"]): s["code"] for s in self.suggestions}
         buckets: dict[tuple[str, str, bool], list[dict]] = {}
         for g in self._groups():
+            if not all(inside(t, p) for t in g["transactions"]):
+                continue
             code = code_of.get((g["groupKey"], g["factType"]), g["factType"])
             merchant = g["transactions"][0]["merchantNorm"]
             awaiting = not g["bulkAnswerable"]
@@ -192,7 +207,7 @@ class FakeBackend:
         if path == "/questions/suggestions":
             return {"items": self.suggestions}
         if path == "/questions/summary":
-            return {"items": self._summary()}
+            return {"items": self._summary(p)}
         if path == "/questions":
             if p.get("grouped") == "true":
                 return {**page(self._groups(), number, size), "unresolved": unresolved_q}

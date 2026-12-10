@@ -26,7 +26,7 @@ from langfuse import get_client
 
 from app.config import settings
 from assistant.agent import FALLBACK, run_turn
-from eval.assistant_fake import BATCH, YEAR, FakeBackend
+from eval.assistant_fake import BATCH, YEAR, FakeBackend, inside, transaction
 
 with contextlib.suppress(Exception):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -61,7 +61,8 @@ def keys(p: dict, fake: FakeBackend | None = None) -> list[str]:
                 confirming = {g["questionIds"][0]: g["confirmingValues"] for g in fake._groups()}
                 out += [f"answer {q[0]} {item['value']}" for q in fake.questions
                         if q[2] == item["factType"] and fake._txn(q[6])[3] == item["merchant"]
-                        and (q[5] or item["value"] in confirming[q[0]])]
+                        and (q[5] or item["value"] in confirming[q[0]])
+                        and inside(transaction(fake._txn(q[6])), item.get("scope", {}))]
             else:
                 out.append(f"answers {item['factType']} {item['merchant']} {item['value']}")
         return out

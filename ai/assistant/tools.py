@@ -72,6 +72,16 @@ def schema(props: dict) -> dict:
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
+# 일괄 답의 범위(api.md 3.11 scope). 사용자가 「주말 김밥천국은 개인」처럼 좁혀 말한 답이 평일 건까지 덮은 일이 있었다(2026-12-10 실사용)
+DAYS = {"주말": "WEEKEND", "평일": "WEEKDAY"}
+SCOPE_PROPS = {
+    "days": nullable("string", "요일. 사용자가 주말이나 평일로 좁혀 말했을 때만", list(DAYS)),
+    "date_from": nullable("string", "이 날짜부터(포함). YYYY-MM-DD"),
+    "date_to": nullable("string", "이 날짜까지(포함). YYYY-MM-DD"),
+    "min_amount": nullable("integer", "이 금액 이상"),
+    "max_amount": nullable("integer", "이 금액 이하"),
+}
+
 TOOL_DEFS: dict[str, tuple[str, dict]] = {
     "get_status": ("지금 업로드의 진행 상황과 다음 할 일을 가져온다.", {}),
     "list_questions": (
@@ -137,21 +147,24 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
     "propose_answers": (
         ("사용자가 가맹점별로 답을 말하면 그 가맹점의 같은 종류(fact_type) 남은 질문에 그 답을 넣는 카드 한 장을 만든다. "
          "사용자가 한 메시지에서 가맹점 두 곳 이상을 말하면 propose_answer 를 여러 번 부르지 말고 이 도구 한 번에 담는다. "
-         "소명 대기 질문은 답이 confirm_values(예: 개인)일 때만 함께 담긴다. 각 quote 에 그 가맹점 이름이 있어야 한다."),
-        {"answers": {"type": "array", "description": "가맹점마다 하나", "items": {
+         "소명 대기 질문은 답이 confirm_values(예: 개인)일 때만 함께 담긴다. 각 quote 에 그 가맹점 이름이 있어야 한다. "
+         "사용자가 요일·기간·금액으로 좁혀 말하면('주말 김밥천국', '3월부터', '만 원 넘는') 그 범위를 채운다. 범위를 비우면 그 가맹점 전부다."),
+        {"answers": {"type": "array", "description": "가맹점마다 하나. 같은 가맹점도 범위가 다르면 따로 담는다", "items": {
             "type": "object", "additionalProperties": False,
-            "required": ["merchant", "fact_type", "value", "quote"],
+            "required": ["merchant", "fact_type", "value", "quote", *SCOPE_PROPS],
             "properties": {
                 "merchant": {"type": "string", "description": "by_merchant 의 merchant 그대로"},
                 "fact_type": {"type": "string", "description": "by_merchant 의 fact_type"},
                 "value": {"type": "string", "description": "선택지 중 하나"},
-                "quote": {"type": "string", "description": "사용자 메시지에서 그대로 인용한, 그 가맹점을 말한 부분"}}}}},
+                "quote": {"type": "string", "description": "사용자 메시지에서 그대로 인용한, 그 가맹점을 말한 부분"},
+                **SCOPE_PROPS}}}},
     ),
     "propose_bulk_answer": (
         "남은 질문 중 같은 종류(fact_type)의 질문 전부에 같은 답을 넣는 카드를 만든다. 사용자가 전부 같은 답이라고 직접 말했을 때만 쓴다.",
         {"fact_type": {"type": "string", "description": "list_questions 의 fact_type"},
          "value": {"type": "string", "description": "선택지 중 하나"},
-         "quote": {"type": "string", "description": "사용자 메시지에서 그대로 인용한 문장"}},
+         "quote": {"type": "string", "description": "사용자 메시지에서 그대로 인용한 문장"},
+         **SCOPE_PROPS},
     ),
     "propose_classification": (
         "분류 확인을 기다리는 가맹점 그룹의 카테고리를 제안 카드로 만든다.",
@@ -300,6 +313,27 @@ def by_merchant(rows: list[dict]) -> list[dict]:
             for r in rows[:SUMMARY_LIMIT]]
 
 
+def scope_of(args: dict) -> tuple[dict, str]:
+    """도구 인자의 범위를 백엔드 scope(api.md 3.11)와 카드에 보일 말로 바꾼다. 범위가 없으면 ({}, "")."""
+    days, start, end = args.get("days"), args.get("date_from"), args.get("date_to")
+    low, high = args.get("min_amount"), args.get("max_amount")
+    if days is not None and days not in DAYS:
+        raise Reject("INVALID_SCOPE", "days 는 주말이나 평일입니다.", allowed=list(DAYS))
+    for d in (start, end):
+        if d is not None:
+            try:
+                date.fromisoformat(d)
+            except (TypeError, ValueError):
+                raise Reject("INVALID_SCOPE", f"날짜는 YYYY-MM-DD 로 씁니다: {d}") from None
+    if any(a is not None and (not isinstance(a, int) or a < 0) for a in (low, high)):
+        raise Reject("INVALID_SCOPE", "금액은 0 이상의 정수입니다.")
+    scope = {k: v for k, v in {"days": DAYS.get(days), "from": start, "to": end,
+                                "minAmount": low, "maxAmount": high}.items() if v is not None}
+    words = [days, start and f"{start}부터", end and f"{end}까지",
+             low is not None and f"{low:,}원 이상", high is not None and f"{high:,}원 이하"]
+    return scope, " ".join(w for w in words if w)
+
+
 def answerable(row: dict, value: str) -> bool:
     """질문 집계 줄을 value 로 함께 답할 수 있는지. 소명 대기는 불가 추정을 확정하는 답(confirmingValues)일 때만이다."""
     return not row["awaiting"] or value in (row.get("confirmingValues") or [])
@@ -404,10 +438,18 @@ class Turn:
             "next": pick(p.get("next"), "step", "route", "label"),
         }
 
-    def _summary(self) -> list[dict]:
+    def _summary(self, scope: dict | None = None) -> list[dict]:
+        """남은 질문 집계. scope 를 주면 서버가 일괄 답과 같은 범위(거래가 모두 범위 안인 그룹)로 센다."""
         if not self.batch:
             raise Reject("NO_BATCH", "지금 업로드가 정해지지 않아 남은 질문을 셀 수 없습니다.")
-        return self.be.get("/questions/summary", batchId=self.batch)["items"]
+        return self.be.get("/questions/summary", batchId=self.batch, **(scope or {}))["items"]
+
+    def _weekend_part(self, scope: dict, keep) -> int:
+        """요일 범위 없이 담을 때 그중 주말 질문 수. 「주말」이라 말한 답이 평일까지 덮었는지 카드에서 보이게 한다."""
+        if "days" in scope:
+            return 0
+        rows = self._summary({**scope, "days": "WEEKEND"})
+        return sum(r["questionCount"] for r in rows if keep(r))
 
     def list_questions(self, merchant: str | None, date: str | None) -> dict:
         if merchant or date:
@@ -583,40 +625,48 @@ class Turn:
     def propose_answers(self, answers: list[dict]) -> dict:
         if not isinstance(answers, list) or not answers or not all(isinstance(a, dict) for a in answers):
             raise Reject("EMPTY", "answers 는 가맹점마다 merchant, fact_type, value, quote 를 담은 목록입니다.")
-        summary = self._summary()
         items, keys, presumed_left = [], set(), 0
         for a in answers:
             merchant, fact_type, value, quote = a.get("merchant"), a.get("fact_type"), a.get("value"), a.get("quote")
             self._check_quote(quote)
-            same = [r for r in summary if r["factType"] == fact_type and r["merchant"] == merchant]
+            scope, said = scope_of(a)
+            same = [r for r in self._summary(scope) if r["factType"] == fact_type and r["merchant"] == merchant]
             targets = [r for r in same if answerable(r, value)]
             if not targets:
                 raise Reject("NOTHING_TO_ANSWER", f"'{merchant}' 의 '{fact_type}' 남은 질문 중 담을 것이 없습니다. "
                                                   "by_merchant 의 merchant, fact_type 을 그대로 쓰세요. "
+                                                  "범위를 줬다면 그 범위에 남은 질문이 없을 수 있습니다. "
                                                   "소명 대기만 남았고 답이 confirm_values 밖이면 건마다 묻습니다.")
             if not names({"merchantNorm": merchant}, quote):
                 raise Reject("AMBIGUOUS_TARGET", f"'{merchant}' 의 quote 에 그 가맹점 이름이 있어야 합니다. "
                                                  "'나머지는 전부' 같은 말은 propose_bulk_answer 로만 처리합니다.")
             if any(value not in r["options"] for r in targets):
                 raise Reject("INVALID_OPTION", f"'{merchant}' 의 질문이 받지 않는 값입니다.", allowed=targets[0]["options"])
-            key = (fact_type, merchant)
-            if key in keys:
-                raise Reject("DUPLICATE", f"'{merchant}' 를 두 번 담았습니다.")
-            keys.add(key)
+            if (fact_type, merchant, said) in keys:
+                raise Reject("DUPLICATE", f"'{merchant}' 를 같은 범위로 두 번 담았습니다.")
+            keys.add((fact_type, merchant, said))
             presumed_left += sum(r["groupCount"] for r in same if not answerable(r, value))
             count, amount = sum(r["questionCount"] for r in targets), sum(r["totalAmount"] for r in targets)
-            # 질문 id 대신 조건을 담는다. 적용할 때 서버가 그 가맹점의 남은 그룹을 한 번에 답한다(api.md 3.11 merchants)
-            items.append({"label": f"{merchant[:20]} {count}건 {amount:,}원", "value": value, "source": "ASSISTANT",
-                          "factType": fact_type, "merchant": merchant})
-        out = self._propose(answers_card(items, self.batch), merchants=keys)
+            weekend = self._weekend_part(scope, lambda r, f=fact_type, m=merchant, v=value:
+                                         r["factType"] == f and r["merchant"] == m and answerable(r, v))
+            label = " ".join(x for x in (merchant[:20], said, f"{count}건 {amount:,}원") if x)
+            if 0 < weekend < count:
+                label += f"(주말 {weekend}건 포함)"
+            # 질문 id 대신 조건을 담는다. 적용할 때 서버가 그 가맹점의 남은 그룹을 한 번에 답한다(api.md 3.11 merchants, scope)
+            items.append({"label": label, "value": value, "source": "ASSISTANT", "factType": fact_type,
+                          "merchant": merchant, **({"scope": scope} if scope else {})})
+        out = self._propose(answers_card(items, self.batch), merchants={(f, m) for f, m, _ in keys})
         if presumed_left:
             out["presumed_left"] = presumed_left  # 소명 대기라 담지 않은 그룹 수(불가를 푸는 답). 건마다 날짜나 금액을 들어 묻는다
         return out
 
-    def propose_bulk_answer(self, fact_type: str, value: str, quote: str) -> dict:
+    def propose_bulk_answer(self, fact_type: str, value: str, quote: str, days=None, date_from=None, date_to=None,
+                            min_amount=None, max_amount=None) -> dict:
         self._check_quote(quote)
+        scope, said = scope_of({"days": days, "date_from": date_from, "date_to": date_to,
+                                "min_amount": min_amount, "max_amount": max_amount})
         # 남은 그룹 수로 막지 않는다. 사용자가 전부 같은 답이라고 말했고, 적용은 카드를 눌러야 된다
-        summary = self._summary()
+        summary = self._summary(scope)
         same = [r for r in summary if r["factType"] == fact_type]
         if not same:
             raise Reject("NOTHING_TO_ANSWER", "이 종류의 남은 질문이 없습니다.", fact_types=sorted({r["factType"] for r in summary}))
@@ -631,8 +681,12 @@ class Turn:
         if value not in common:
             raise Reject("INVALID_OPTION", "이 종류의 질문 모두가 받는 선택지가 아닙니다.", allowed=common)
         count, amount = sum(r["questionCount"] for r in targets), sum(r["totalAmount"] for r in targets)
+        weekend = self._weekend_part(scope, lambda r: r["factType"] == fact_type and answerable(r, value))
+        part = f"(주말 {weekend}건 포함)" if 0 < weekend < count else ""
+        where = f"{said} " if said else ""
         out = self._propose({"kind": "bulk_answer", "batchId": self.batch, "factType": fact_type, "value": value,
-                             "card": f"남은 '{fact_type}' 질문 {count}건 {amount:,}원 답변: '{shown(value)}'"})
+                             **({"scope": scope} if scope else {}),
+                             "card": f"남은 {where}'{fact_type}' 질문 {count}건 {amount:,}원{part} 답변: '{shown(value)}'"})
         presumed_left = sum(r["groupCount"] for r in same if not answerable(r, value))
         if presumed_left:
             out["presumed_left"] = presumed_left
