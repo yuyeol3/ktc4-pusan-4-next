@@ -59,6 +59,7 @@ class ApiContractIntegrationTest {
         "GET /api/v1/upload-batches/{batchId}",
         "DELETE /api/v1/upload-batches/{batchId}",
         "GET /api/v1/transactions",
+        "GET /api/v1/transactions/stats",
         "GET /api/v1/transactions/{transactionId}",
         "POST /api/v1/transactions/{transactionId}/include",
         "POST /api/v1/transactions/{transactionId}/exclude",

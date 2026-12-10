@@ -148,6 +148,9 @@ Question
 ├── transactions/
 │   ├── GET                             거래 목록
 │   │
+│   ├── stats/
+│   │   └── GET                         거래 집계 (건수·합계, 금액 큰 거래, 가맹점·카테고리별)
+│   │
 │   └── {transactionId}/
 │       ├── GET                         거래 상세
 │       ├── include/
