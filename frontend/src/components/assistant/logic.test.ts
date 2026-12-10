@@ -151,6 +151,14 @@ describe('historyOf', () => {
     const history = historyOf([...real.slice(0, 10), ...help, ...real.slice(10), ...help]);
     expect(history).toEqual(real);
   });
+
+  it('비서의 답에 서버가 준 서명을 그대로 붙여 보낸다', () => {
+    const history = historyOf([
+    { role: 'user', content: '안녕' },
+    { role: 'assistant', content: '확인했습니다.', sig: 'sig-1' }]
+    );
+    expect(history[1]).toEqual({ role: 'assistant', content: '확인했습니다.', sig: 'sig-1' });
+  });
 });
 
 describe('chatErrorText', () => {

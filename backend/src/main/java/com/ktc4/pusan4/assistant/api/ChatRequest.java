@@ -29,7 +29,9 @@ public record ChatRequest(
 
     public record Message(
         @Schema(allowableValues = {"user", "assistant"}) @NotNull @Pattern(regexp = "user|assistant") String role,
-        @NotNull @Size(max = 2_000) String content
+        @NotNull @Size(max = 2_000) String content,
+        @Schema(description = "assistant 메시지에만. 그 답의 응답에 온 sig 를 그대로 싣는다. 서명이 맞지 않는 기록은 AI 서버에 보내지 않는다")
+        @Size(max = 64) String sig
     ) {
     }
 

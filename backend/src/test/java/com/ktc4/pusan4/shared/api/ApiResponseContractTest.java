@@ -260,7 +260,7 @@ class ApiResponseContractTest {
         given(questionQueryService.groupPage(any(), any(), any(), any(), anyInt(), anyInt()))
             .willReturn(new PageImpl<>(QuestionGroup.group(List.of(question))));
         given(assistantRelayService.chat(any(), any(), any()))
-            .willReturn(new ChatResponse("판정 근거를 확인했습니다.", List.of(), "trace-1", List.of()));
+            .willReturn(new ChatResponse("판정 근거를 확인했습니다.", List.of(), "trace-1", List.of(), "sig-1"));
         given(progressService.progress(any(), any())).willReturn(new ProgressService.Progress(
             new ProgressService.Batch(UUID.fromString(ID), "국민",
                 LocalDate.parse("2026-09-01"), LocalDate.parse("2026-09-30"), 18),
