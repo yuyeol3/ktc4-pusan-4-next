@@ -5,6 +5,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** 판정 대상 조건(TransactionConditions)을 쓰는 판정 조회. 구현은 QueryDSL 이다. */
@@ -28,11 +29,43 @@ interface JudgmentRepositoryCustom {
     // 엔티티로 읽으면 거래 수의 제곱만큼 메모리를 쓴다. 집계에 필요한 값만 꺼낸다.
     List<LimitTagged> findCurrentLimitTagged(UUID userId, String bucket);
 
+    void insertAll(List<JudgmentRow> rows);
+
+    void insertInputFacts(List<InputFactRow> rows);
+
     /**
      * 요약할 판정 하나. spendAmount 는 거래 결제 금액, awaiting 은 답변 대기 여부, year 는 거래 승인일의 해,
      * overridden 은 사용자 수정(override)으로 생긴 판정인지다.
      */
     record SummaryRow(UUID judgmentId, String verdict, String account, Long finalAmount, long spendAmount,
                       boolean awaiting, int year, boolean overridden) {
+    }
+
+    record JudgmentRow(
+        UUID id,
+        UUID transactionId,
+        int revision,
+        String ruleCardId,
+        Integer ruleCardVersion,
+        String rulesCommitSha,
+        int userContextVersion,
+        int taxYear,
+        String verdict,
+        String blockedAtGate,
+        boolean inference,
+        String unmatchedReason,
+        boolean outOfScope,
+        String account,
+        Map<String, Object> attributes,
+        List<String> appliedRuleIds,
+        Long finalAmount,
+        UUID runId,
+        UUID triggerUserFactId,
+        UUID classificationReviewId,
+        UUID judgmentOverrideId
+    ) {
+    }
+
+    record InputFactRow(UUID judgmentId, UUID userFactId) {
     }
 }

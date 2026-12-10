@@ -140,6 +140,25 @@ public class QuestionController {
         return QuestionWithdrawResponse.from(answerService.withdraw(currentUser.id(), request.questionIds()));
     }
 
+    @Operation(summary = "여러 질문 그룹 묶음 답 취소",
+        description = "항목마다 POST /question-responses/withdraw 와 같은 규칙으로 답을 거두되, 한 트랜잭션에서 모두 기록하고 "
+            + "영향받는 거래를 한 번씩만 재판정한다. 하나라도 맞지 않으면 아무것도 바꾸지 않는다. api.md 3.10 묶음 답 취소")
+    @ApiResponse(responseCode = "404", description = "QUESTION_NOT_FOUND",
+        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "409", description = "QUESTION_NOT_ANSWERABLE, QUESTION_GROUP_MISMATCH",
+        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "422", description = "QUESTIONS_FROM_DIFFERENT_BATCHES",
+        content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @PostMapping("/question-responses/withdraw/batch")
+    public QuestionWithdrawResponse withdrawAll(
+        CurrentUser currentUser, @Valid @RequestBody BatchWithdrawRequest request
+    ) {
+        return QuestionWithdrawResponse.from(answerService.withdrawAll(
+            currentUser.id(),
+            request.items().stream().map(QuestionWithdrawRequest::questionIds).toList()
+        ));
+    }
+
     @Operation(summary = "미해소 질문 일괄 응답",
         description = "batchId·PENDING·factType 이 모두 일치하는 질문을 한 번에 닫는다. 소명 대기 거래의 질문이 섞인 "
             + "그룹은 빼고 excludedCount 로 센다. 대상 중 하나라도 answer.value 를 허용하지 않으면 아무것도 바꾸지 않는다. "

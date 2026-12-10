@@ -1570,6 +1570,60 @@ const mockGroups: Api = {
       });
       return delay({ withdrawnCount: group.pairs.length, rejudgedTransactionCount: rejudged.length });
     },
+    withdrawBatch: ({ items }) => {
+      if (items.length === 0)
+      return Promise.reject(new ApiRequestError(400, 'VALIDATION_ERROR', '거둘 질문을 보내야 합니다.'));
+      const groups = liveGroups();
+      const resolved: LiveGroup[] = [];
+      const seenKeys = new Set<string>();
+      const batches = new Set<string>();
+      for (const { questionIds } of items) {
+        if (questionIds.length === 0)
+        return Promise.reject(new ApiRequestError(400, 'VALIDATION_ERROR', '거둘 질문을 보내야 합니다.'));
+        const owners = questionIds.map((id) => groups.find((g) => g.pairs.some((p) => p.questionId === id)));
+        const group = owners[0];
+        if (!group || owners.some((g) => g === undefined))
+        return notFound('QUESTION_NOT_FOUND', '질문을 찾을 수 없습니다.');
+        if (owners.some((g) => g !== group))
+        return Promise.reject(new ApiRequestError(409, 'QUESTION_GROUP_MISMATCH', '서로 다른 질문을 함께 취소할 수 없습니다.'));
+        const key = `${group.seed.groupKey}|${group.seed.factType}`;
+        if (seenKeys.has(key))
+        return Promise.reject(new ApiRequestError(409, 'QUESTION_GROUP_MISMATCH', '같은 질문을 두 번 취소할 수 없습니다.'));
+        seenKeys.add(key);
+        group.pairs.forEach((p) => batches.add(p.transaction.batchId));
+        resolved.push(group);
+      }
+      if (batches.size > 1)
+      return Promise.reject(
+        new ApiRequestError(422, 'QUESTIONS_FROM_DIFFERENT_BATCHES', '서로 다른 업로드의 질문을 함께 취소할 수 없습니다.')
+      );
+      let withdrawnCount = 0;
+      const rejudged = new Set<string>();
+      for (const group of resolved) {
+        const { groupKey } = group.seed;
+        if (!store.answers.has(groupKey)) continue;
+        store.answers.delete(groupKey);
+        withdrawnCount += group.pairs.length;
+        group.pairs.forEach(({ transaction: t }) => {
+          if (rejudged.has(t.id) || !isJudgeable(t)) return;
+          const prev = automaticOf(t.id);
+          if (!prev) return;
+          store.judgments.push({
+            ...prev,
+            id: nextId('0199f1c3'),
+            revision: latestOf(t.id).revision + 1,
+            origin: { type: 'USER_FACT', id: factIdOf(groupKey) },
+            verdict: { code: 'NEEDS_REVIEW', label: LABEL.NEEDS_REVIEW },
+            account: null,
+            finalAmount: null,
+            explanation: null,
+            computedAt: now()
+          });
+          rejudged.add(t.id);
+        });
+      }
+      return delay({ withdrawnCount, rejudgedTransactionCount: rejudged.size });
+    },
     suggestions: (batchId) => delay({ items: suggestionsIn(batchId) }),
     // 목업에는 모델이 없어 기억으로 채울 답을 만들지 않는다
     memorySuggestions: () => delay([]),

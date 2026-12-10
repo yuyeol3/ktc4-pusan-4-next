@@ -461,34 +461,31 @@ export function Questions() {
       fail(TOP, errorMessage(caught, '답을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'));
     } finally {
       setBusy(null);
-      setSettling(true);
       reload();
     }
   };
 
-  /** 방금 기억으로 채운 답을 거둔다. 질문은 새 id 로 다시 남은 질문이 된다 */
+  /** 방금 기억으로 채운 답을 묶음 취소 한 번으로 거둔다. 질문은 새 id 로 다시 남은 질문이 된다 */
   const undoMemory = async () => {
     if (locked || !lastFilled) return;
     setBusy('memory');
     setError(null);
     setNotice(null);
-    const undone: string[] = [];
-    for (const group of lastFilled) {
-      try {
-        await api.questions.withdraw({ questionIds: group.questionIds });
-        undone.push(group.key);
-      } catch {
-        // 남은 것도 거둔다. 못 거둔 것은 답한 질문 목록에서 고칠 수 있다
-      }
+    try {
+      const result = await api.questions.withdrawBatch({
+        items: lastFilled.map(({ questionIds }) => ({ questionIds }))
+      });
+      const undone = lastFilled.map(({ key }) => key);
+      setLastFilled(null);
+      setMemoryDone((prev) => new Set([...prev].filter((key) => !undone.includes(key))));
+      if (result.withdrawnCount > 0) announce('되돌렸습니다. 그 질문은 다시 남은 질문에 있습니다.');
+    } catch (caught) {
+      fail(TOP, errorMessage(caught, '답을 되돌리지 못했습니다. 답한 질문에서 고칠 수 있습니다.'));
+    } finally {
+      setBusy(null);
+      reload();
+      memoryQ.reload();
     }
-    setBusy(null);
-    setLastFilled(null);
-    setMemoryDone((prev) => new Set([...prev].filter((key) => !undone.includes(key))));
-    if (undone.length < lastFilled.length)
-    fail(TOP, '일부 답은 되돌리지 못했습니다. 답한 질문에서 고칠 수 있습니다.');
-    if (undone.length > 0) announce('되돌렸습니다. 그 질문은 다시 남은 질문에 있습니다.');
-    setSettling(true);
-    reload();
   };
 
   // 남은 질문이 적을 때만 factType 별로 묶어 일괄 답변을 연다

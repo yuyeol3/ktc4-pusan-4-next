@@ -16,7 +16,8 @@ const { api, session } = vi.hoisted(() => ({
       memorySuggestions: vi.fn(),
       respond: vi.fn(),
       respondBatch: vi.fn(),
-      withdraw: vi.fn()
+      withdraw: vi.fn(),
+      withdrawBatch: vi.fn()
     }
   },
   session: { batchId: 'batch-1', batchStatus: 'ready', reloadBatch: vi.fn() }
@@ -97,6 +98,7 @@ beforeEach(() => {
   api.questions.respond.mockResolvedValue({ answeredCount: 1, factId: 'f', rejudgedTransactionCount: 1 });
   api.questions.respondBatch.mockResolvedValue({ answeredCount: 2, factIds: ['f1', 'f2'], rejudgedTransactionCount: 2 });
   api.questions.withdraw.mockResolvedValue({ withdrawnCount: 1, rejudgedTransactionCount: 1 });
+  api.questions.withdrawBatch.mockResolvedValue({ withdrawnCount: 2, rejudgedTransactionCount: 2 });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -153,7 +155,10 @@ describe('기억으로 채울 수 있는 답', () => {
     });
     await click(button(/되돌리기/));
 
-    expect(api.questions.withdraw.mock.calls.map(([body]) => body)).toEqual([{ questionIds: ['q-tx:1'] }, { questionIds: ['q-tx:2'] }]);
+    expect(api.questions.withdrawBatch).toHaveBeenCalledWith({
+      items: [{ questionIds: ['q-tx:1'] }, { questionIds: ['q-tx:2'] }]
+    });
+    expect(api.questions.memorySuggestions).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain('되돌렸습니다.');
     expect(box('mem-1|CAFE_PURPOSE').checked).toBe(true);
   });

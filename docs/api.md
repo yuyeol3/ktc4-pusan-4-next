@@ -2851,6 +2851,22 @@ UserFact는 고치지 않는다. 최신 version이 취소이면 그 (Batch, `sco
 
 에러는 단건 응답과 같다(`400 VALIDATION_ERROR`, `404 QUESTION_NOT_FOUND`·`MEMORY_NOT_FOUND`, `409 QUESTION_NOT_ANSWERABLE`·`QUESTION_GROUP_MISMATCH`, `422 INVALID_ANSWER_VALUE`·`QUESTIONS_FROM_DIFFERENT_BATCHES`).
 
+## `POST /api/v1/question-responses/withdraw/batch`
+
+여러 질문 그룹의 답을 한 트랜잭션에 취소하고 영향받는 거래를 한 번씩만 재판정한다. 기억으로 채우기의 「방금 채운 답 되돌리기」에서 쓴다.
+
+요청:
+
+```json
+{
+  "items": [
+    { "questionIds": ["0199a1..."] }
+  ]
+}
+```
+
+`items`는 1개부터 10,000개까지 받는다. 각 항목은 `POST /api/v1/question-responses/withdraw`와 같은 규칙으로 검증하고, 모두 한 Batch여야 하며 같은 그룹(`groupKey`, `factType`)을 두 번 담을 수 없다. 하나라도 맞지 않으면 아무것도 바꾸지 않는다. 응답 형식과 에러 코드는 단건 답 취소와 같다(`200`, `withdrawnCount`, `rejudgedTransactionCount`).
+
 ---
 
 # 3.11 Question 일괄 응답

@@ -2,6 +2,10 @@ package com.ktc4.pusan4.judgment.persistence;
 
 import com.ktc4.pusan4.judgment.domain.Citation;
 import com.ktc4.pusan4.judgment.domain.Judgment;
+import com.ktc4.pusan4.judgment.domain.JudgmentOrigin;
+import com.ktc4.pusan4.judgment.persistence.JudgmentRepositoryCustom.InputFactRow;
+import com.ktc4.pusan4.judgment.persistence.JudgmentRepositoryCustom.JudgmentRow;
+import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepositoryCustom.NewQuestionRow;
 import com.ktc4.pusan4.shared.UuidGenerator;
 import jakarta.persistence.NoResultException;
 import org.springframework.stereotype.Service;
@@ -93,30 +97,78 @@ public class JudgmentService {
 
         Map<UUID, UUID> judgmentIds = new LinkedHashMap<>();
         Map<UUID, List<Long>> citations = new LinkedHashMap<>();
-        List<QuestionQueueEntity> questions = new ArrayList<>();
+        List<JudgmentRow> judgmentRows = new ArrayList<>(commands.size());
+        List<InputFactRow> inputFactRows = new ArrayList<>(commands.size());
+        List<NewQuestionRow> questionRows = new ArrayList<>();
         List<UnmatchedLogEntity> unmatchedLogs = new ArrayList<>();
         for (SaveJudgmentCommand command : commands) {
             Judgment judgment = command.judgment();
             UUID judgmentId = uuidGenerator.generate();
             int revision = latestRevisions.getOrDefault(command.transactionId(), 0) + 1;
-            judgmentRepository.save(new JudgmentEntity(judgmentId, command, revision));
+            judgmentRows.add(toJudgmentRow(judgmentId, command, revision));
             judgmentIds.put(command.transactionId(), judgmentId);
+            for (UUID factId : command.inputFactIds()) {
+                inputFactRows.add(new InputFactRow(judgmentId, factId));
+            }
             citations.put(judgmentId, judgment.citations().stream()
                 .map(citation -> statuteVersions.effectiveVersionId(citation.statuteId(), command.statuteEffectiveDate()))
                 .distinct()
                 .toList());
-            judgment.questions().forEach(question ->
-                questions.add(new QuestionQueueEntity(uuidGenerator.generate(), judgmentId, question)));
+            judgment.questions().forEach(question -> questionRows.add(new NewQuestionRow(
+                uuidGenerator.generate(), judgmentId, question.code(), question.text(),
+                question.groupBy(), question.factType(), question.options())));
             if (judgment.unmatchedReason() != null) {
                 requireUnmatchedContext(command);
                 unmatchedLogs.add(new UnmatchedLogEntity(judgmentId, command));
             }
         }
-        questions.forEach(questionRepository::save);
+        judgmentRepository.insertAll(judgmentRows);
+        judgmentRepository.insertInputFacts(inputFactRows);
+        questionRepository.insertPendingAll(questionRows);
         citationRepository.insertAll(citations);
         unmatchedLogs.forEach(unmatchedLogRepository::save);
         transactionRepository.pointCurrentJudgmentsUnlessOverridden(judgmentIds);
         questionRepository.cancelPendingOfOtherRevisions(transactionIds, judgmentIds.values());
+    }
+
+    private static JudgmentRow toJudgmentRow(UUID judgmentId, SaveJudgmentCommand command, int revision) {
+        Judgment judgment = command.judgment();
+        List<String> appliedRuleIds = judgment.appliedRuleIds();
+        List<Integer> appliedRuleVersions = judgment.appliedRuleVersions();
+        JudgmentOrigin origin = command.origin();
+        return new JudgmentRow(
+            judgmentId,
+            command.transactionId(),
+            revision,
+            appliedRuleIds.isEmpty() ? null : appliedRuleIds.getFirst(),
+            firstVersion(appliedRuleVersions),
+            command.rulesCommitSha(),
+            command.userContextVersion(),
+            command.taxYear(),
+            judgment.verdict().name(),
+            judgment.blockedAtGate() == null ? null : judgment.blockedAtGate().name(),
+            judgment.inference(),
+            judgment.unmatchedReason() == null ? null : judgment.unmatchedReason().name(),
+            judgment.outOfScope(),
+            judgment.account(),
+            judgment.attributes(),
+            appliedRuleIds,
+            command.finalAmount(),
+            originId(origin, com.ktc4.pusan4.judgment.domain.JudgmentOriginType.RUN),
+            originId(origin, com.ktc4.pusan4.judgment.domain.JudgmentOriginType.USER_FACT),
+            originId(origin, com.ktc4.pusan4.judgment.domain.JudgmentOriginType.CLASSIFICATION_REVIEW),
+            originId(origin, com.ktc4.pusan4.judgment.domain.JudgmentOriginType.OVERRIDE)
+        );
+    }
+
+    private static Integer firstVersion(List<Integer> versions) {
+        return versions.isEmpty() || versions.getFirst() == 0 ? null : versions.getFirst();
+    }
+
+    private static UUID originId(
+        JudgmentOrigin origin, com.ktc4.pusan4.judgment.domain.JudgmentOriginType type
+    ) {
+        return origin.type() == type ? origin.id() : null;
     }
 
     // 락 획득 순서 불변식: user(app_user) → transaction. 여기서 잡는 transaction 락은
