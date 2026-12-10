@@ -92,3 +92,32 @@
 - 같은 세션 안에서 앞쪽 문답을 빼는 것은 막지 않는다(기록은 잘라 보내야 한다)
 - 배포 순간 열려 있던 대화는 서명이 없어 한 번 기록 없이 이어진다
 - 브라우저에서 직접 보지 못했다. 배포 뒤 확인이 필요하다
+
+## 23:06 Really 손발: 소명 대기 개인 일괄, 거래 집계 API, 어느 화면에서나 답하기
+
+- 브랜치: feature/really-hands
+- 커밋: 3d8899b8..bb6ef42b (3개)
+- 주요파일: QuestionGroup.java, TransactionQueryRepositoryImpl.java, ai/assistant/tools.py, ai/assistant/agent.py
+
+### 한 일
+
+- 소명 대기 질문도 답이 불가 추정을 확정하는 값(`RuleSet.confirmingValues`, 카드 선택지 중 `verdict: 불가`)이면 일괄 답·가맹점별 답·기억 채우기에 함께 들어간다. 질문 응답에 `confirmingValues` 를 더했다
+- `GET /transactions/stats`: 거래 목록 조건에 category·merchant 를 더해 전체 건수·합계, 금액 큰 거래, 가맹점·카테고리별 건수·합계를 SQL 로 준다
+- AI: `analyze_transactions` 도구, `list_questions`·`propose_answers` 를 분류 확인 화면 밖 모든 화면에, 일괄 답의 남은 그룹 5개 이하 제한 삭제, 소명 대기는 확정하는 답이면 가맹점 이름만으로 담기, `remaining` 을 질문 화면과 같은 그룹 수로
+- 지시문 17·18번: 할 수 없다고 하기 전에 도구 먼저, 다른 화면 일은 이동 카드, 큰 묶음부터 이어서 묻기
+
+### 왜 이렇게 했나
+
+- Really 를 직접 써 보니 금액 순위를 못 냈고(목록 1,000건 페이지만 있음), 결과 화면에서 질문 화면으로 말로만 돌려보냈고, 주말 김밥천국 159건처럼 「개인」으로 확정만 하면 되는 소명 대기를 건마다 물었다. 남은 질문 수도 화면(그룹 수)과 Really(질문 수)가 달랐다(4,041 vs 4,052)
+- 프로젝트가 끝나 C-5(소명 대기 건별)·일괄 답 5개 이하 같은 팀 제약은 사용자 편의 쪽으로 푼다는 결정(사용자, 2026-12-10). 다만 불가를 푸는 답은 여전히 건마다 받는다. 판정이 바뀌는 쪽만 근거를 좁게 둔다
+- LLM 에 판정·적용을 넘기지 않았다. 부족한 건 판단이 아니라 도구와 정책이었다
+
+### 확인
+
+- BE 단위 511개, PMD·CPD 통과. 통합: `QuestionAnswerIntegrationTest` 38(새 소명 대기 일괄, 집계), `AssistantToolScopeIntegrationTest` 26(집계 두 URL 남의 데이터 차단), `UserMemoryIntegrationTest` 11, `ApiContractIntegrationTest` 2. 일괄 대상 필터를 되돌리면 새 테스트가 실패하는 것을 봤다
+- AI pytest 319개, ruff 통과
+
+### 남은 것 · 아는 문제
+
+- 도구 확장과 지시문 변경 뒤 실모델 시나리오를 돌리지 않았다(LLM 비용 한도). 배포 뒤 몇 턴으로 본다
+- 질문 화면의 일괄 답변 버튼 노출 조건(남은 그룹 5개 이하)은 프론트에 그대로 있다
