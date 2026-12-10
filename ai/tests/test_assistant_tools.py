@@ -203,9 +203,25 @@ def keep_questions(*qids: str) -> FakeBackend:
     return fake
 
 
-def test_일괄_답은_남은_그룹이_많으면_거절한다():
-    t = turn(user="남은 질문 전부 개인이야")
-    assert t.run("propose_bulk_answer", {"fact_type": "용도", "value": "개인", "quote": "전부 개인이야"})["error"] == "BULK_NOT_YET"
+def test_일괄_답은_남은_그룹이_많아도_만들고_개인이면_소명_대기도_담는다():
+    # 남은 그룹 수로 막던 규칙(5개 이하)을 뺐다. 카드는 사용자가 눌러야 적용된다
+    t = turn(user="남은 용도 질문은 전부 개인이야")
+
+    out = t.propose_bulk_answer("용도", "개인", "전부 개인이야")
+
+    assert "presumed_left" not in out
+    assert out["card"] == "남은 '용도' 질문 4건 59,100원 답변: '개인 용도'"
+
+
+def test_일괄_답이_불가를_푸는_답이면_소명_대기는_빼고_남은_수를_알린다():
+    t = turn(keep_questions("q-sb-0912", "q-sb-0919", "q-sb-jeonpo", "q-pg"), user="남은 용도 질문은 전부 업무였어")
+
+    out = t.run("propose_bulk_answer", {"fact_type": "용도", "value": "업무미팅", "quote": "전부 업무였어"})
+
+    assert out["error"] == "INVALID_OPTION"  # 결제대행 질문은 업무미팅을 받지 않는다
+    t = turn(keep_questions("q-sb-0912", "q-sb-0919", "q-sb-jeonpo"), user="남은 용도 질문은 전부 업무미팅이야")
+    out = t.run("propose_bulk_answer", {"fact_type": "용도", "value": "업무미팅", "quote": "전부 업무미팅이야"})
+    assert out["error"] == "USE_ANSWER"  # 소명 대기 둘을 빼면 하나만 남는다
 
 
 def test_일괄_답은_모두가_받는_선택지로_대상_건수와_합계를_보여_준다():
@@ -219,14 +235,14 @@ def test_일괄_답은_모두가_받는_선택지로_대상_건수와_합계를_
     assert t.run("propose_bulk_answer", {"fact_type": "용도", "value": "업무미팅", "quote": "전부 개인이야"})["allowed"] == ["개인"]
 
 
-@pytest.mark.parametrize(("qids", "fact", "error"), [
-    (("q-sb-0912", "q-sb-jeonpo", "q-pg"), "용도", "PRESUMED_MIXED"),   # 소명 대기가 섞이면 한 번에 답하지 않는다
-    (("q-skt", "q-adobe"), "결제기간", "USE_ANSWER"),
-    (("q-skt", "q-adobe"), "용도", "NOTHING_TO_ANSWER"),
+@pytest.mark.parametrize(("qids", "fact", "value", "error"), [
+    (("q-sb-0912", "q-sb-0919"), "용도", "업무미팅", "PRESUMED_ONLY"),   # 불가를 푸는 답은 소명 대기를 한 번에 답하지 않는다
+    (("q-skt", "q-adobe"), "결제기간", "개인", "USE_ANSWER"),
+    (("q-skt", "q-adobe"), "용도", "개인", "NOTHING_TO_ANSWER"),
 ])
-def test_일괄_답을_만들_수_없는_경우(qids, fact, error):
+def test_일괄_답을_만들_수_없는_경우(qids, fact, value, error):
     t = turn(keep_questions(*qids), user="전부 개인")
-    assert t.run("propose_bulk_answer", {"fact_type": fact, "value": "개인", "quote": "전부 개인"})["error"] == error
+    assert t.run("propose_bulk_answer", {"fact_type": fact, "value": value, "quote": "전부 개인"})["error"] == error
 
 
 def test_분류_제안은_후보_안이거나_사용자_설명이_근거여야_한다():
@@ -283,11 +299,12 @@ def test_카테고리_사본이_원본과_같다():
     assert tools.CATEGORIES == yaml.safe_load((ROOT / "rules" / "categories.yaml").read_text(encoding="utf-8"))["categories"]
 
 
-def test_화면별_도구는_11개_이하이고_모두_정의돼_있다():
-    # 9개였다. 기억(memory)을 모든 화면에, 가맹점별로 한 번에 답하기(propose_answers)를 질문 화면에 더했다(agent-secretary.md 4장)
+def test_화면별_도구는_12개_이하이고_모두_정의돼_있다():
+    # 9개였다. 기억(memory), 집계(analyze_transactions), 어느 화면에서나 질문 답하기(list_questions, propose_answers)를 더했다
     for screen in [*tools.SCREEN_TOOLS, "/upload", None]:
         names = tools.tools_for(screen)
-        assert len(names) <= 11 and len(set(names)) == len(names) and set(names) <= set(TOOL_DEFS)
+        assert len(names) <= 12 and len(set(names)) == len(names) and set(names) <= set(TOOL_DEFS)
+    assert {"list_questions", "propose_answers"} <= set(tools.tools_for("/results")) & set(tools.tools_for("/summary"))
     assert set().union(*(tools.tools_for(s) for s in [*tools.SCREEN_TOOLS, None])) == set(TOOL_DEFS)
     assert tools.tools_for("/results/abc") == tools.tools_for("/results")
 
@@ -357,10 +374,49 @@ def test_남은_질문을_질문_종류와_가맹점별로_센다():
     starbucks = [r for r in out["by_merchant"] if r["merchant"] == "스타벅스"]
     assert starbucks == [
         {"fact_type": "용도", "question": "이 카페 결제는 어떤 용도였나요?", "merchant": "스타벅스",
-         "options": ["업무미팅", "개인", "혼자작업"], "groups": 2, "count": 2, "total_amount": 19300, "presumed": True},
+         "options": ["업무미팅", "개인", "혼자작업"], "groups": 2, "count": 2, "total_amount": 19300, "presumed": True,
+         "confirm_values": ["개인", "혼자작업"]},
         {"fact_type": "용도", "question": "이 카페 결제는 어떤 용도였나요?", "merchant": "스타벅스",
          "options": ["업무미팅", "개인", "혼자작업"], "groups": 1, "count": 1, "total_amount": 9800, "presumed": False},
     ]
+
+
+def test_개인처럼_불가를_확정하는_답은_소명_대기도_카드에_담는다():
+    t = turn(user="스타벅스는 주말이든 평일이든 다 개인 용도야")
+
+    out = t.run("propose_answers", {"answers": [answer("스타벅스", "용도", "개인", "스타벅스는 주말이든 평일이든 다 개인 용도야")]})
+
+    assert "presumed_left" not in out
+    [card] = t.proposals
+    assert card["items"] == [
+        {"label": "스타벅스 3건 29,100원", "value": "개인", "source": "ASSISTANT", "factType": "용도", "merchant": "스타벅스"}]
+
+
+def test_소명_대기_한_건도_개인이면_가맹점_이름만으로_답한다():
+    t = turn(user="스타벅스 주말 결제는 개인이야")
+    g = groups_of(t)["q-sb-0912"]
+
+    assert t.propose_answer(g, "개인", "user_said", "스타벅스 주말 결제는 개인이야")["status"] == "proposed"
+    assert t.run("propose_answer", {"group": g, "value": "업무미팅", "basis": "user_said",
+                                    "quote": "스타벅스 주말 결제는 개인이야"})["error"] == "AMBIGUOUS_TARGET"
+
+
+def test_집계는_서버가_센_건수와_순위를_준다():
+    t = turn()
+
+    out = t.analyze_transactions(None, None, None, "불가", "merchant", "count")
+
+    assert out["count"] == 4 and out["sum"] == 12_800 + 6_500 + 70_000 + 17_000
+    assert out["groups"][0] == {"key": "스타벅스", "count": 2, "sum": 19_300}
+    assert [x["amount"] for x in out["top"]] == [70_000, 17_000, 12_800, 6_500]
+    # top 의 ref 로 판정 상세를 이어서 본다
+    assert t.get_judgment(out["top"][0]["ref"])["verdict"]
+
+
+def test_남은_질문_수는_질문_화면처럼_그룹_수로_준다():
+    out = turn().list_questions(None, None)
+    assert out["remaining"]["questions"] == out["total_groups"] == 9
+    assert "unresolved" not in out
 
 
 def test_가맹점별_답을_카드_한_장에_담고_소명_대기는_뺀다():

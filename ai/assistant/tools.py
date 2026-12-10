@@ -40,7 +40,7 @@ CATEGORIES = [
 # 이동 카드를 만들 수 있는 화면과 카드에 쓸 이름. 판정 실행(/run)은 판정 전 확인을 건너뛰므로 뺀다.
 ROUTES = {"/upload": "카드내역", "/preview": "분류 확인", "/interview": "사업자 문진", "/confirm": "판정 전 확인",
           "/results": "결과", "/questions": "질문", "/summary": "요약", "/transactions": "거래", "/uploads": "업로드 이력"}
-BULK_THRESHOLD = 5  # 질문 화면이 일괄 답변을 여는 기준과 같다(feature_f1_question_stack.md F1-c)
+STATS_TOP = 5  # analyze_transactions 의 금액 큰 거래 수
 SUMMARY_LIMIT = 30  # list_questions 의 by_merchant 줄 수. 건수가 많은 것부터
 NOTE_CHARS = 300
 MEMORY_REJECTED = {
@@ -76,8 +76,10 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
     "get_status": ("지금 업로드의 진행 상황과 다음 할 일을 가져온다.", {}),
     "list_questions": (
         ("답하지 않은 질문 그룹과 각 그룹의 지난번 답(previous)을 가져온다. presumed_personal 이 true 면 소명 대기다. "
+         "remaining 은 질문 화면의 「남은 질문」과 같은 수다. 남은 질문 수는 이 값으로 말한다. "
          "by_merchant 는 groups 와 달리 잘리지 않은 남은 질문 전체를 질문 종류와 가맹점별로 서버가 센 것이다. "
-         "presumed 가 true 인 줄은 소명 대기라 propose_answers 에 담기지 않는다."),
+         "presumed 가 true 인 줄은 소명 대기다. confirm_values 의 답(예: 개인)이면 다른 줄처럼 propose_answers 에 담기고, "
+         "그 밖의 답은 건마다 받는다."),
         {"merchant": nullable("string", "가맹점 이름 일부"), "date": nullable("string", "승인일 YYYY-MM-DD")},
     ),
     "find_transactions": (
@@ -89,6 +91,19 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
             "merchant": nullable("string", "가맹점 이름 일부"),
             "verdict": nullable("string", "판정", list(VERDICTS)),
             "around": nullable("string", "거래 ref. 예: t3"),
+        },
+    ),
+    "analyze_transactions": (
+        ("거래를 조건으로 서버가 집계한다. 잘리지 않은 전체의 건수(count)·합계(sum), 금액 큰 거래(top), "
+         "가맹점이나 카테고리별 건수·합계(groups)를 준다. '금액 큰 것', '가장 많은 가맹점', '어디에 제일 많이 썼어' 같은 "
+         "순위·비교 질문은 이 도구로 답한다. 이유가 궁금하면 top 의 ref 로 get_judgment 를 이어서 부른다."),
+        {
+            "month": nullable("integer", "월 (1~12)"),
+            "category": nullable("string", "카테고리. 예: 카페, 통신, 차량"),
+            "merchant": nullable("string", "가맹점 이름 일부"),
+            "verdict": nullable("string", "판정", list(VERDICTS)),
+            "group_by": {"type": "string", "enum": ["merchant", "category"], "description": "groups 를 묶는 기준"},
+            "order": {"type": "string", "enum": ["amount", "count"], "description": "groups 정렬. 합계 큰 순 또는 건수 많은 순"},
         },
     ),
     "get_judgment": (
@@ -121,7 +136,8 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
     ),
     "propose_answers": (
         ("사용자가 가맹점별로 답을 말하면 그 가맹점의 같은 종류(fact_type) 남은 질문에 그 답을 넣는 카드 한 장을 만든다. "
-         "사용자가 한 메시지에서 가맹점 두 곳 이상을 말하면 propose_answer 를 여러 번 부르지 말고 이 도구 한 번에 담는다. 소명 대기 질문은 담지 않는다. 각 quote 에 그 가맹점 이름이 있어야 한다."),
+         "사용자가 한 메시지에서 가맹점 두 곳 이상을 말하면 propose_answer 를 여러 번 부르지 말고 이 도구 한 번에 담는다. "
+         "소명 대기 질문은 답이 confirm_values(예: 개인)일 때만 함께 담긴다. 각 quote 에 그 가맹점 이름이 있어야 한다."),
         {"answers": {"type": "array", "description": "가맹점마다 하나", "items": {
             "type": "object", "additionalProperties": False,
             "required": ["merchant", "fact_type", "value", "quote"],
@@ -168,21 +184,23 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
          "quote": {"type": "string", "description": "이번 사용자 메시지에서 그대로 인용한 문장"}},
     ),
 }
-# 화면마다 9개 안팎으로 보여 준다. 도구가 많으면 모델이 고르기를 자주 틀린다.
-# memory 를 더해 질문 화면은 10개였고, 남은 질문을 가맹점별로 한 번에 답하는 propose_answers 로 11개다.
+# 도구가 많으면 모델이 고르기를 자주 틀려 화면마다 12개 이하로 보여 준다.
+# 질문에 답하는 일(list_questions, propose_answers)은 어느 화면에서나 한다. 결과 화면에서 "질문 화면에 가서 답하세요"라고
+# 돌려보내는 일이 있었다(2026-12-10 실사용). 분류 확인 화면은 판정 전이라 질문이 없다.
 # 기억은 화면과 상관없이 대화 중에 생긴다.
-COMMON_TOOLS = ["get_status", "get_help", "find_transactions", "get_judgment", "add_handoff_note", "propose_navigation",
-                "memory"]
+COMMON_TOOLS = ["get_status", "get_help", "find_transactions", "analyze_transactions", "get_judgment", "add_handoff_note",
+                "propose_navigation", "memory"]
+ANSWER_TOOLS = ["list_questions", "propose_answers"]
 SCREEN_TOOLS = {
-    "/questions": ["list_questions", "propose_answer", "propose_answers", "propose_bulk_answer"],
+    "/questions": [*ANSWER_TOOLS, "propose_answer", "propose_bulk_answer"],
     "/preview": ["list_unclassified", "propose_classification"],
-    "/results": ["get_summary", "propose_override"],
+    "/results": [*ANSWER_TOOLS, "get_summary", "propose_override"],
 }
 
 
 def tools_for(screen: str | None) -> list[str]:
     root = "/" + (screen or "").strip("/").split("/")[0]
-    return COMMON_TOOLS + SCREEN_TOOLS.get(root, ["get_summary"])
+    return COMMON_TOOLS + SCREEN_TOOLS.get(root, [*ANSWER_TOOLS, "get_summary"])
 
 
 def tool_specs(names: list[str], strict: bool) -> list[dict]:
@@ -278,7 +296,13 @@ def by_merchant(rows: list[dict]) -> list[dict]:
     """질문 집계(GET /questions/summary)를 모델에 주는 모양으로. 서버가 건수 많은 순으로 준다."""
     return [{"fact_type": r["factType"], "question": r["questionText"], "merchant": r["merchant"], "options": r["options"],
              "groups": r["groupCount"], "count": r["questionCount"], "total_amount": r["totalAmount"],
-             "presumed": r["awaiting"]} for r in rows[:SUMMARY_LIMIT]]
+             "presumed": r["awaiting"], **({"confirm_values": r["confirmingValues"]} if r.get("confirmingValues") else {})}
+            for r in rows[:SUMMARY_LIMIT]]
+
+
+def answerable(row: dict, value: str) -> bool:
+    """질문 집계 줄을 value 로 함께 답할 수 있는지. 소명 대기는 불가 추정을 확정하는 답(confirmingValues)일 때만이다."""
+    return not row["awaiting"] or value in (row.get("confirmingValues") or [])
 
 
 def shown(value: str) -> str:
@@ -413,12 +437,15 @@ class Turn:
                 "question": g["questionText"], "options": g["options"],
                 # 대기 그룹의 bulkAnswerable=false 는 소명 대기 거래의 질문이 섞였다는 뜻이다(api.md 3.9).
                 "presumed_personal": not g["bulkAnswerable"],
+                **({"confirm_values": g["confirmingValues"]} if g.get("confirmingValues") else {}),
                 "count": g["count"], "total_amount": g["totalAmount"],
                 "transactions": [self._txn(t) for t in g["transactions"][:SHOWN_TRANSACTIONS]],
                 "previous": prev,
             })
         total = len(rows) if merchant or date else res["page"]["totalElements"]
-        result = {"unresolved": res["unresolved"], "total_groups": total, "groups": out}
+        # 질문 화면의 「남은 질문」은 그룹 수다. 질문 수(unresolved.count)로 말하면 화면과 숫자가 달랐다
+        remaining = {"questions": total, "amount": res["unresolved"]["amount"]} if not (merchant or date) else None
+        result = {**({"remaining": remaining} if remaining else {}), "total_groups": total, "groups": out}
         if self.batch:
             result["by_merchant"] = by_merchant(self._summary())
         if prev_of is None:
@@ -443,6 +470,16 @@ class Turn:
         if res["page"].get("hasNext"):
             out["truncated"] = "거래가 많아 앞의 1,000건만 셌습니다"
         return out
+
+    def analyze_transactions(self, month, category, merchant, verdict, group_by, order) -> dict:
+        month = int(month) if month else None
+        # find_transactions 와 같은 범위: 월은 여러 카드사 업로드에 걸치므로 연·월로, 아니면 지금 업로드로 센다
+        scope = {"year": self.year, "month": month} if month and self.year else {"batchId": self.batch}
+        s = self.be.get("/transactions/stats", status="JUDGEABLE", verdict=VERDICTS.get(verdict), category=category,
+                        merchant=merchant, groupBy=(group_by or "merchant").upper(), order=(order or "amount").upper(),
+                        **scope)
+        return {"count": s["count"], "sum": s["sum"], "top": [self._txn(t) for t in s["top"][:STATS_TOP]],
+                "groups": [{"key": g["key"], "count": g["count"], "sum": g["sum"]} for g in s["groups"]]}
 
     def get_judgment(self, transaction: str) -> dict:
         tid = self._get(transaction, "t", "거래")["id"]
@@ -523,7 +560,8 @@ class Turn:
         g = self._get(group, "g", "질문 그룹")
         if value not in g["options"]:
             raise Reject("INVALID_OPTION", "선택지에 없는 값입니다.", allowed=g["options"])
-        presumed = not g["bulkAnswerable"]
+        # 소명 대기라도 불가 추정을 확정하는 답(예: 개인)이면 다른 질문처럼 가맹점 이름으로 집어 말해도 된다
+        presumed = not g["bulkAnswerable"] and value not in (g.get("confirmingValues") or [])
         if basis == "previous_answer":
             if presumed:
                 raise Reject("NEEDS_USER_STATEMENT", "소명 대기 질문은 사용자가 직접 말한 사정만 근거가 됩니다.")
@@ -551,10 +589,11 @@ class Turn:
             merchant, fact_type, value, quote = a.get("merchant"), a.get("fact_type"), a.get("value"), a.get("quote")
             self._check_quote(quote)
             same = [r for r in summary if r["factType"] == fact_type and r["merchant"] == merchant]
-            targets = [r for r in same if not r["awaiting"]]
+            targets = [r for r in same if answerable(r, value)]
             if not targets:
                 raise Reject("NOTHING_TO_ANSWER", f"'{merchant}' 의 '{fact_type}' 남은 질문 중 담을 것이 없습니다. "
-                                                  "by_merchant 의 merchant, fact_type 을 그대로 쓰세요. 소명 대기만 남았으면 건마다 묻습니다.")
+                                                  "by_merchant 의 merchant, fact_type 을 그대로 쓰세요. "
+                                                  "소명 대기만 남았고 답이 confirm_values 밖이면 건마다 묻습니다.")
             if not names({"merchantNorm": merchant}, quote):
                 raise Reject("AMBIGUOUS_TARGET", f"'{merchant}' 의 quote 에 그 가맹점 이름이 있어야 합니다. "
                                                  "'나머지는 전부' 같은 말은 propose_bulk_answer 로만 처리합니다.")
@@ -564,37 +603,40 @@ class Turn:
             if key in keys:
                 raise Reject("DUPLICATE", f"'{merchant}' 를 두 번 담았습니다.")
             keys.add(key)
-            presumed_left += sum(r["groupCount"] for r in same if r["awaiting"])
+            presumed_left += sum(r["groupCount"] for r in same if not answerable(r, value))
             count, amount = sum(r["questionCount"] for r in targets), sum(r["totalAmount"] for r in targets)
             # 질문 id 대신 조건을 담는다. 적용할 때 서버가 그 가맹점의 남은 그룹을 한 번에 답한다(api.md 3.11 merchants)
             items.append({"label": f"{merchant[:20]} {count}건 {amount:,}원", "value": value, "source": "ASSISTANT",
                           "factType": fact_type, "merchant": merchant})
         out = self._propose(answers_card(items, self.batch), merchants=keys)
         if presumed_left:
-            out["presumed_left"] = presumed_left  # 소명 대기라 담지 않은 그룹 수. 건마다 날짜나 금액을 들어 묻는다
+            out["presumed_left"] = presumed_left  # 소명 대기라 담지 않은 그룹 수(불가를 푸는 답). 건마다 날짜나 금액을 들어 묻는다
         return out
 
     def propose_bulk_answer(self, fact_type: str, value: str, quote: str) -> dict:
         self._check_quote(quote)
+        # 남은 그룹 수로 막지 않는다. 사용자가 전부 같은 답이라고 말했고, 적용은 카드를 눌러야 된다
         summary = self._summary()
-        groups = sum(r["groupCount"] for r in summary)
-        # 질문 화면의 일괄 답변 규칙을 그대로 따른다. 첫 화면부터 전부 닫아 버리지 않게 한다.
-        if groups > BULK_THRESHOLD:
-            raise Reject("BULK_NOT_YET", f"남은 질문 그룹이 {groups}개입니다. {BULK_THRESHOLD}개 이하일 때만 한 번에 답합니다. "
-                                         "하나씩 답하도록 안내하세요.")
-        targets = [r for r in summary if r["factType"] == fact_type]
-        if not targets:
+        same = [r for r in summary if r["factType"] == fact_type]
+        if not same:
             raise Reject("NOTHING_TO_ANSWER", "이 종류의 남은 질문이 없습니다.", fact_types=sorted({r["factType"] for r in summary}))
-        if any(r["awaiting"] for r in targets):
-            raise Reject("PRESUMED_MIXED", "소명 대기 질문이 섞인 종류라 한 번에 답할 수 없습니다. 건마다 답하도록 안내하세요.")
+        # 소명 대기는 불가를 푸는 답이면 서버도 빼고 답한다(api.md 3.11). 카드의 건수도 같게 센다
+        targets = [r for r in same if answerable(r, value)]
+        if not targets:
+            raise Reject("PRESUMED_ONLY", "이 종류의 남은 질문은 소명 대기뿐이라 이 답으로는 한 번에 답할 수 없습니다. "
+                                          "날짜나 금액으로 건마다 답하도록 안내하세요.")
         if sum(r["groupCount"] for r in targets) == 1:
             raise Reject("USE_ANSWER", "이 종류의 남은 질문은 하나입니다. list_questions 로 찾아 propose_answer 를 쓰세요.")
         common = [o for o in targets[0]["options"] if all(o in r["options"] for r in targets)]
         if value not in common:
             raise Reject("INVALID_OPTION", "이 종류의 질문 모두가 받는 선택지가 아닙니다.", allowed=common)
         count, amount = sum(r["questionCount"] for r in targets), sum(r["totalAmount"] for r in targets)
-        return self._propose({"kind": "bulk_answer", "batchId": self.batch, "factType": fact_type, "value": value,
-                              "card": f"남은 '{fact_type}' 질문 {count}건 {amount:,}원 답변: '{shown(value)}'"})
+        out = self._propose({"kind": "bulk_answer", "batchId": self.batch, "factType": fact_type, "value": value,
+                             "card": f"남은 '{fact_type}' 질문 {count}건 {amount:,}원 답변: '{shown(value)}'"})
+        presumed_left = sum(r["groupCount"] for r in same if not answerable(r, value))
+        if presumed_left:
+            out["presumed_left"] = presumed_left
+        return out
 
     def propose_classification(self, group: str, category: str, basis: str, quote: str | None) -> dict:
         g = self._get(group, "c", "분류 그룹")
