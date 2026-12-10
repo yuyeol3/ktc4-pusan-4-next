@@ -38,3 +38,10 @@
 - 브랜치: docs/final-presentation, 커밋 40d7fc96
 - 「AWS가 끝난 뒤 학교 VM 한 대로」 슬라이드를 지우고(15장 → 14장), 개요 표의 「AWS 운영 종료」 줄, 성능 표의 gzip 업로드 줄(pickle 앞단 nginx 1MB 한도 우회)을 뺐다. 한계의 「운영」 줄은 VM 기한·백업 얘기를 빼고 「대량 처리」로 남겼다.
 - 왜: pickle 은 AWS 가 끝나 시연용으로 임시로 올린 것이고, 카테캠 때 구성(blue·green 무중단 배포, CloudWatch)보다 못하다. 핵심 기술도 아니라 "카테캠 이후 개선"에 넣지 않는다(사용자 판단).
+
+## 22:05 발표 슬라이드를 GitHub Pages 로 띄우기
+
+- 브랜치: docs/final-presentation, 커밋 237dc99a
+- 빈 `docs/.nojekyll` 을 더했다. Pages 를 develop 의 `/docs` 로 켜면 `https://yuyeol3.github.io/ktc4-pusan-4-next/final-presentation/` 에서 열린다.
+- 왜: 발표장 PC 에서 주소 하나로 열려고. pickle VM 은 프론트 빌드만 서빙하고, 거기에 올리면 이미지와 Caddy 를 바꿔 서비스가 다시 뜬다. Jekyll 은 docs 의 마크다운까지 빌드해 `{{` 같은 문법에서 깨질 수 있어 끈다.
+- repo 가 public 이라 docs 전체가 웹으로 열려도 새로 드러나는 내용은 없다.
