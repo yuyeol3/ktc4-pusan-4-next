@@ -23,6 +23,7 @@ public final class RuleSet {
     private final Set<String> statuteIds;
     private final Map<String, PreviousAnswer> previousAnswers;
     private final List<CompilableQuestion> compilableQuestions;
+    private final Map<String, Set<String>> confirmingValues;
     private final Map<String, String> accountLabels;
 
     /** 기억 규칙 컴파일에 쓰는 질문 정의와 해당 규칙 카드의 카테고리 목록. */
@@ -66,6 +67,13 @@ public final class RuleSet {
             .sorted(Comparator.comparing(item -> item.question().code()))
             .forEach(item -> compilable.putIfAbsent(item.question().code(), item));
         compilableQuestions = List.copyOf(compilable.values());
+        confirmingValues = rules.stream()
+            .flatMap(card -> card.questions().stream())
+            .flatMap(question -> question.effects().entrySet().stream()
+                .filter(effect -> effect.getValue().verdict() == Verdict.UNAVAILABLE)
+                .map(effect -> Map.entry(question.code(), effect.getKey())))
+            .collect(Collectors.groupingBy(Map.Entry::getKey,
+                Collectors.mapping(Map.Entry::getValue, Collectors.toUnmodifiableSet())));
         this.accountLabels = Map.copyOf(accountLabels);
     }
 
@@ -91,6 +99,14 @@ public final class RuleSet {
      */
     public List<CompilableQuestion> compilableQuestions() {
         return compilableQuestions;
+    }
+
+    /**
+     * 질문 코드에서 불가를 그대로 두는 답(예: 주말 식사 「개인」). 소명 대기 거래도 이 답이면 불가 추정을 확정할 뿐
+     * 풀지 않으므로, 건마다 소명받지 않고 한꺼번에 답해도 된다(QuestionGroup.bulkAnswerable(String, RuleSet)).
+     */
+    public Set<String> confirmingValues(String questionCode) {
+        return confirmingValues.getOrDefault(questionCode, Set.of());
     }
 
     /**

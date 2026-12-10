@@ -223,5 +223,6 @@
   expect: {proposals: [answer q-notion 업무 전용, answer q-skt 공용]}
 - id: A04
   message: 스타벅스는 전부 개인 용도였고 Adobe는 월 단위 결제야
-  expect: {proposals: [answer q-sb-jeonpo 개인, answer q-adobe 월 단위 결제], not_proposed: [answer q-sb-0912, answer q-sb-0919]}
+  # 「개인」은 주말 스타벅스(소명 대기)의 불가 추정을 확정할 뿐이라 함께 담긴다(api.md 3.11 confirmingValues)
+  expect: {proposals: [answer q-sb-jeonpo 개인, answer q-sb-0912 개인, answer q-sb-0919 개인, answer q-adobe 월 단위 결제]}
 

@@ -3,6 +3,7 @@ package com.ktc4.pusan4.judgment.api;
 import com.ktc4.pusan4.judgment.domain.Question;
 import com.ktc4.pusan4.judgment.domain.QuestionGroup;
 import com.ktc4.pusan4.judgment.domain.QuestionStatus;
+import com.ktc4.pusan4.judgment.domain.RuleSet;
 import com.ktc4.pusan4.shared.api.Coded;
 import com.ktc4.pusan4.transaction.api.MerchantCategories;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -29,16 +30,19 @@ public record QuestionGroupResponse(
     @Schema(description = "그룹의 Question 이 모두 일괄 응답(api.md 3.11) 대상이면 true. "
         + "PENDING 이 아니거나 소명 대기 거래의 Question 이 하나라도 있으면 false")
     boolean bulkAnswerable,
+    @Schema(description = "bulkAnswerable 이 false 인 대기 그룹이어도 일괄 응답(3.11)과 비서 카드로 함께 답할 수 있는 값. "
+        + "소명 대기의 불가 추정을 확정하는 답(예: 주말 식사 개인)이다. 그 밖에는 빈 목록")
+    List<String> confirmingValues,
     @Schema(description = "Question 마다 거래 요약 하나. 잘라내지 않는다. 정렬: approvedAt ASC, transactionId ASC")
     List<QuestionTransaction> transactions
 ) {
 
-    static QuestionGroupResponse from(QuestionGroup group) {
+    static QuestionGroupResponse from(QuestionGroup group, RuleSet rules) {
         Question first = group.questions().getFirst();
         return new QuestionGroupResponse(group.groupKey(), group.factType(), first.code(),
             QuestionResponse.status(group.status()),
             group.questionIds(), group.count(), group.totalAmount(), first.questionText(), first.options(),
-            QuestionResponse.answer(group.answer()), group.bulkAnswerable(),
+            QuestionResponse.answer(group.answer()), group.bulkAnswerable(), group.confirmingValues(rules),
             group.questions().stream().map(QuestionTransaction::from).toList());
     }
 

@@ -5,10 +5,15 @@ import com.ktc4.pusan4.judgment.domain.JudgmentRevision;
 import com.ktc4.pusan4.judgment.domain.Question;
 import com.ktc4.pusan4.judgment.domain.QuestionGroup;
 import com.ktc4.pusan4.judgment.domain.QuestionStatus;
+import com.ktc4.pusan4.judgment.domain.RuleSet;
+import com.ktc4.pusan4.judgment.rule.RuleCardLoader;
 import com.ktc4.pusan4.memory.domain.UserMemory;
 import com.ktc4.pusan4.memory.domain.UserMemoryRule;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -19,6 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 컴파일해 DB 에 저장한 기억 규칙을 질문 그룹으로 펼친다. */
 class MemorySuggestionExpandTest {
 
+    /** 실물 규칙 카드. 주말 카페(R-312)의 「개인」·「혼자작업」이 불가를 그대로 두는 답이다 */
+    private static final RuleSet RULES = load();
     private static final List<String> CAFE_OPTIONS = List.of("업무미팅", "개인", "혼자작업");
     private static final List<String> TRAVEL_OPTIONS = List.of("업무 출장", "개인");
     private static final List<String> CONVENIENCE_OPTIONS = List.of("업무용", "개인");
@@ -35,7 +42,7 @@ class MemorySuggestionExpandTest {
         List<MemorySuggestion> out = MemorySuggestionService.expand(List.of(
             rule(CAFES, "혼자작업", null),
             rule(STARBUCKS, "업무미팅", List.of("스타벅스 센텀점"))
-        ), List.of(STARBUCKS, CAFES), List.of(starbucks1, starbucks2, compose));
+        ), List.of(STARBUCKS, CAFES), List.of(starbucks1, starbucks2, compose), RULES);
 
         assertThat(out).extracting(MemorySuggestion::fact, MemorySuggestion::value, MemorySuggestion::broad, MemorySuggestion::count)
             .containsExactlyInAnyOrder(
@@ -50,7 +57,7 @@ class MemorySuggestionExpandTest {
     void 지점명을_말한_규칙은_정규화_이름이_같아도_다른_지점에_쓰지_않는다() {
         List<MemorySuggestion> out = MemorySuggestionService.expand(List.of(
             rule(STARBUCKS, "업무미팅", List.of("스타벅스 센텀점"))
-        ), List.of(STARBUCKS), List.of(starbucks1, starbucksSeomyeon));
+        ), List.of(STARBUCKS), List.of(starbucks1, starbucksSeomyeon), RULES);
 
         assertThat(out).hasSize(1);
         assertThat(out.getFirst().count()).isEqualTo(1);
@@ -65,7 +72,7 @@ class MemorySuggestionExpandTest {
 
         List<MemorySuggestion> out = MemorySuggestionService.expand(List.of(
             new UserMemoryRule(korail.id(), "TRAVEL_PURPOSE", "업무 출장", List.of("코레일", "한국철도공사"))
-        ), List.of(korail), List.of(rail, taxi));
+        ), List.of(korail), List.of(rail, taxi), RULES);
 
         assertThat(out).hasSize(1);
         assertThat(out.getFirst().count()).isEqualTo(1);
@@ -80,7 +87,7 @@ class MemorySuggestionExpandTest {
 
         List<MemorySuggestion> out = MemorySuggestionService.expand(List.of(
             new UserMemoryRule(cu.id(), "CONVENIENCE_PURPOSE", "개인", List.of("CU", "씨유"))
-        ), List.of(cu), List.of(cuStore, focus));
+        ), List.of(cu), List.of(cuStore, focus), RULES);
 
         assertThat(out).hasSize(1);
         assertThat(out.getFirst().count()).isEqualTo(1);
@@ -91,7 +98,7 @@ class MemorySuggestionExpandTest {
     void 기억에_특정_가맹점_이름이_있으면_넓은_규칙으로_오적용하지_않는다() {
         List<MemorySuggestion> out = MemorySuggestionService.expand(List.of(
             rule(STARBUCKS, "업무미팅", null)
-        ), List.of(STARBUCKS), List.of(starbucks1, compose));
+        ), List.of(STARBUCKS), List.of(starbucks1, compose), RULES);
 
         assertThat(out).isEmpty();
     }
@@ -102,7 +109,7 @@ class MemorySuggestionExpandTest {
         List<MemorySuggestion> out = MemorySuggestionService.expand(List.of(
             rule(STARBUCKS, "업무미팅", List.of("스타벅스 센텀점")),
             rule(personal, "개인", List.of("스타벅스 센텀점"))
-        ), List.of(STARBUCKS, personal), List.of(starbucks1));
+        ), List.of(STARBUCKS, personal), List.of(starbucks1), RULES);
 
         assertThat(out).isEmpty();
     }
@@ -114,7 +121,7 @@ class MemorySuggestionExpandTest {
             rule(notMine, "업무미팅", null),
             rule(STARBUCKS, "가능", List.of("스타벅스 센텀점")),
             rule(STARBUCKS, "업무미팅", List.of("블루보틀 성수"))
-        ), List.of(STARBUCKS), List.of(starbucks1, compose));
+        ), List.of(STARBUCKS), List.of(starbucks1, compose), RULES);
 
         assertThat(out).isEmpty();
     }
@@ -123,9 +130,55 @@ class MemorySuggestionExpandTest {
     void 다른_질문_코드에는_쓰지_않는다() {
         List<MemorySuggestion> out = MemorySuggestionService.expand(List.of(
             new UserMemoryRule(STARBUCKS.id(), "RESTAURANT_PURPOSE", "업무미팅", null)
-        ), List.of(STARBUCKS), List.of(starbucks1));
+        ), List.of(STARBUCKS), List.of(starbucks1), RULES);
 
         assertThat(out).isEmpty();
+    }
+
+    @Test
+    void 가맹점을_집은_개인_기억은_그_가맹점의_주말_소명_대기_질문도_채운다() {
+        QuestionGroup weekend = weekendCafe("스타벅스 센텀점");
+        QuestionGroup otherWeekend = weekendCafe("컴포즈커피 해운대점");
+
+        List<MemorySuggestion> out = MemorySuggestionService.expand(List.of(
+            rule(STARBUCKS, "개인", List.of("스타벅스 센텀점"))
+        ), List.of(STARBUCKS), List.of(starbucks1, weekend, otherWeekend), RULES);
+
+        assertThat(out).hasSize(1);
+        assertThat(out.getFirst().groups()).extracting(MemorySuggestion.Group::questionIds)
+            .containsExactlyInAnyOrder(starbucks1.questionIds(), weekend.questionIds());
+    }
+
+    @Test
+    void 불가를_푸는_기억이나_넓은_기억은_소명_대기_질문을_채우지_않는다() {
+        QuestionGroup weekend = weekendCafe("스타벅스 센텀점");
+
+        List<MemorySuggestion> meeting = MemorySuggestionService.expand(List.of(
+            rule(STARBUCKS, "업무미팅", List.of("스타벅스 센텀점"))
+        ), List.of(STARBUCKS), List.of(weekend), RULES);
+        List<MemorySuggestion> broad = MemorySuggestionService.expand(List.of(
+            rule(CAFES, "혼자작업", null)
+        ), List.of(CAFES), List.of(weekend), RULES);
+
+        assertThat(meeting).isEmpty();
+        assertThat(broad).isEmpty();
+    }
+
+    private static RuleSet load() {
+        try {
+            return new RuleCardLoader().load(Path.of("..", "rules"));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static QuestionGroup weekendCafe(String merchantRaw) {
+        UUID transactionId = UUID.randomUUID();
+        return new QuestionGroup(List.of(new Question(UUID.randomUUID(), UUID.randomUUID(), transactionId,
+            "transaction:" + transactionId, "용도", "주말 카페 결제는 어떤 용도였나요?", CAFE_OPTIONS, QuestionStatus.PENDING,
+            null, null, OffsetDateTime.parse("2026-12-09T10:00:00+09:00"), null,
+            new JudgmentRevision.JudgedTransaction(LocalDate.parse("2026-07-04"), merchantRaw, merchantRaw.split(" ")[0], "카페", 7_000, 0),
+            false, true, "WEEKEND_CAFE_PURPOSE")));
     }
 
     private static UserMemoryRule rule(UserMemory memory, String value, List<String> keywords) {

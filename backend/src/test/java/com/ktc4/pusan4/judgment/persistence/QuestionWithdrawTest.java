@@ -3,6 +3,7 @@ package com.ktc4.pusan4.judgment.persistence;
 import com.ktc4.pusan4.judgment.domain.JudgmentOrigin;
 import com.ktc4.pusan4.judgment.domain.JudgmentOriginType;
 import com.ktc4.pusan4.judgment.domain.QuestionSpec;
+import com.ktc4.pusan4.judgment.domain.RuleSet;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepository.AnswerTarget;
 import com.ktc4.pusan4.shared.api.ApiException;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,7 +55,7 @@ class QuestionWithdrawTest {
         executor = mock(JudgmentExecutor.class);
         limitSettlement = mock(LimitSettlementService.class);
         service = new QuestionAnswerService(questionRepository, transactionRepository, mock(UploadBatchRepository.class),
-            userFactService, mock(QuestionQueryService.class), executor, limitSettlement,
+            userFactService, mock(QuestionQueryService.class), executor, limitSettlement, new RuleSet(List.of()),
             Clock.fixed(Instant.parse("2026-11-09T00:00:00Z"), ZoneOffset.UTC));
         given(userFactService.withdraw(any(), any(), anyString(), anyString())).willReturn(WITHDRAWAL_ID);
     }

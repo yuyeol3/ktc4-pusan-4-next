@@ -96,6 +96,23 @@ public record QuestionGroup(List<Question> questions) {
             && questions.stream().noneMatch(Question::awaitingExplanation);
     }
 
+    /**
+     * value 로 한꺼번에 답할 수 있는지. 소명 대기 거래의 질문이 섞였어도 value 가 그 질문의 불가를 그대로 두는 답이면 된다.
+     * 「주말 식사는 전부 개인」은 추정을 확정할 뿐이라 막을 이유가 없다. 불가를 푸는 답은 지금처럼 건마다 받는다.
+     */
+    public boolean bulkAnswerable(String value, RuleSet rules) {
+        return status() == QuestionStatus.PENDING && questions.stream()
+            .allMatch(question -> !question.awaitingExplanation() || rules.confirmingValues(question.code()).contains(value));
+    }
+
+    /** 소명 대기가 섞인 그룹을 한꺼번에 답할 수 있는 값. 섞이지 않았으면 빈 목록이다(어떤 선택지든 된다). */
+    public List<String> confirmingValues(RuleSet rules) {
+        if (bulkAnswerable() || status() != QuestionStatus.PENDING) {
+            return List.of();
+        }
+        return questions.getFirst().options().stream().filter(value -> bulkAnswerable(value, rules)).toList();
+    }
+
     public long totalAmount() {
         return questions.stream().mapToLong(question -> question.transaction().amount()).sum();
     }

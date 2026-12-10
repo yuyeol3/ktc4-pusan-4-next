@@ -4,6 +4,7 @@ import com.ktc4.pusan4.assistant.api.MemorySuggestion;
 import com.ktc4.pusan4.judgment.domain.JudgmentRevision;
 import com.ktc4.pusan4.judgment.domain.Question;
 import com.ktc4.pusan4.judgment.domain.QuestionGroup;
+import com.ktc4.pusan4.judgment.domain.RuleSet;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueryService;
 import com.ktc4.pusan4.memory.domain.MemoryRules;
 import com.ktc4.pusan4.memory.domain.UserMemory;
@@ -30,7 +31,8 @@ import java.util.stream.Collectors;
  * <p>기억을 저장·수정할 때 컴파일해 DB 에 넣어 둔 {@link UserMemoryRule} 을 읽어 코드로 매칭한다.
  * 이미 컴파일된 기억만 있으면 질문 화면을 몇 번 열든, 새 업로드를 올리든 LLM 을 부르지 않는다(0토큰).
  * 이전 버전 기억이나 일시 실패로 미컴파일된 기억이 있을 때만 그 기억들만 한 번 컴파일한다.
- * 소명 대기 그룹은 채우지 않는다(C-5).
+ * 소명 대기 그룹은 불가 추정을 확정하는 답(예: 주말 식사 개인)으로만 채운다. 소명 대기 질문은 컴파일하지 않으므로,
+ * 가맹점을 집은 기억의 답이 같은 종류(factType) 소명 대기 질문을 확정하는 값이면 그 질문에도 펼친다.
  */
 @Service
 public class MemorySuggestionService {
@@ -42,26 +44,27 @@ public class MemorySuggestionService {
     private final QuestionQueryService queryService;
     private final UserMemoryService memoryService;
     private final MemoryRuleCompiler ruleCompiler;
+    private final RuleSet ruleSet;
 
     MemorySuggestionService(
         UploadBatchService batchService,
         QuestionQueryService queryService,
         UserMemoryService memoryService,
-        MemoryRuleCompiler ruleCompiler
+        MemoryRuleCompiler ruleCompiler,
+        RuleSet ruleSet
     ) {
         this.batchService = batchService;
         this.queryService = queryService;
         this.memoryService = memoryService;
         this.ruleCompiler = ruleCompiler;
+        this.ruleSet = ruleSet;
     }
 
     /** 남의 업로드는 없는 업로드와 같은 404 다. 기억이나 답할 질문이 없으면 아무것도 부르지 않는다. */
     public List<MemorySuggestion> suggest(UUID userId, UUID batchId) {
         batchService.get(userId, batchId);
         List<UserMemory> memories = memoryService.list(userId);
-        List<QuestionGroup> groups = QuestionGroup.group(queryService.findPending(userId, batchId)).stream()
-            .filter(QuestionGroup::bulkAnswerable)
-            .toList();
+        List<QuestionGroup> groups = QuestionGroup.group(queryService.findPending(userId, batchId));
         if (memories.isEmpty() || groups.isEmpty()) {
             return List.of();
         }
@@ -71,7 +74,7 @@ public class MemorySuggestionService {
         }
         List<UserMemoryRule> rules = memoryService.listRules(
             userId, memories.stream().map(UserMemory::id).toList());
-        return expand(rules, memories, groups);
+        return expand(rules, memories, groups, ruleSet);
     }
 
     /**
@@ -79,10 +82,13 @@ public class MemorySuggestionService {
      * 기억에 해당 질문 코드의 특정 가맹점 이름이 직접 나와 있으면 넓은 규칙(*)으로 오적용하지 않는다.
      */
     static List<MemorySuggestion> expand(
-        List<UserMemoryRule> rules, List<UserMemory> memories, List<QuestionGroup> groups
+        List<UserMemoryRule> rules, List<UserMemory> memories, List<QuestionGroup> groups, RuleSet ruleSet
     ) {
         Map<UUID, UserMemory> memoryById = memories.stream()
             .collect(Collectors.toMap(UserMemory::id, Function.identity()));
+        Map<String, String> factTypeByCode = ruleSet.compilableQuestions().stream()
+            .collect(Collectors.toMap(item -> item.question().code(), item -> item.question().factType()));
+        Matcher matcher = new Matcher(ruleSet, factTypeByCode);
         Map<String, List<QuestionGroup>> groupsByCode = groups.stream()
             .collect(Collectors.groupingBy(group -> group.questions().getFirst().code()));
 
@@ -90,13 +96,13 @@ public class MemorySuggestionService {
             .filter(rule -> rule != null && memoryById.containsKey(rule.memoryId()) && rule.code() != null && rule.value() != null)
             .filter(rule -> !rule.broad()
                 || !namesAnyMerchant(memoryById.get(rule.memoryId()), groupsByCode.getOrDefault(rule.code(), List.of())))
-            .filter(rule -> groupsByCode.getOrDefault(rule.code(), List.of()).stream().anyMatch(group -> matches(rule, group)))
+            .filter(rule -> groups.stream().anyMatch(group -> matcher.matches(rule, group)))
             .toList();
 
         Map<UserMemoryRule, List<QuestionGroup>> chosen = new LinkedHashMap<>();
         valid.forEach(rule -> chosen.put(rule, new ArrayList<>()));
         for (QuestionGroup group : groups) {
-            List<UserMemoryRule> candidates = valid.stream().filter(rule -> matches(rule, group)).toList();
+            List<UserMemoryRule> candidates = valid.stream().filter(rule -> matcher.matches(rule, group)).toList();
             List<UserMemoryRule> specific = candidates.stream().filter(rule -> !rule.broad()).toList();
             List<UserMemoryRule> tier = specific.isEmpty() ? candidates : specific;
             Set<String> values = tier.stream().map(UserMemoryRule::value).collect(Collectors.toSet());
@@ -111,16 +117,26 @@ public class MemorySuggestionService {
             .toList();
     }
 
-    private static boolean matches(UserMemoryRule rule, QuestionGroup group) {
-        Question first = group.questions().getFirst();
-        if (!rule.code().equals(first.code()) || !first.options().contains(rule.value())) {
-            return false;
+    /** 규칙이 그룹을 채우는지. 같은 질문 코드이거나, 가맹점을 집은 규칙이 같은 종류의 소명 대기 질문을 확정하는 답일 때다. */
+    private record Matcher(RuleSet ruleSet, Map<String, String> factTypeByCode) {
+
+        boolean matches(UserMemoryRule rule, QuestionGroup group) {
+            Question first = group.questions().getFirst();
+            if (!first.options().contains(rule.value()) || !group.bulkAnswerable(rule.value(), ruleSet)) {
+                return false;
+            }
+            boolean sameQuestion = rule.code().equals(first.code());
+            boolean confirmsPresumption = !group.bulkAnswerable() && !rule.broad()
+                && first.factType().equals(factTypeByCode.get(rule.code()));
+            if (!sameQuestion && !confirmsPresumption) {
+                return false;
+            }
+            if (rule.broad()) {
+                return true;
+            }
+            return group.questions().stream()
+                .allMatch(question -> matchesAnyKeyword(question.transaction(), rule.merchantKeywords()));
         }
-        if (rule.broad()) {
-            return true;
-        }
-        return group.questions().stream()
-            .allMatch(question -> matchesAnyKeyword(question.transaction(), rule.merchantKeywords()));
     }
 
     private static boolean matchesAnyKeyword(JudgmentRevision.JudgedTransaction tx, List<String> keywords) {

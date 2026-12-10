@@ -4,8 +4,12 @@ import com.ktc4.pusan4.judgment.persistence.QJudgmentEntity;
 import com.ktc4.pusan4.judgment.persistence.QTransactionRecordEntity;
 import com.ktc4.pusan4.judgment.persistence.TransactionRecordEntity;
 import com.ktc4.pusan4.transaction.domain.TransactionFilter;
+import com.ktc4.pusan4.transaction.domain.TransactionStats;
+import com.querydsl.core.Tuple;
 import com.querydsl.core.types.Predicate;
 import com.querydsl.core.types.dsl.BooleanExpression;
+import com.querydsl.core.types.dsl.NumberExpression;
+import com.querydsl.core.types.dsl.StringPath;
 import com.querydsl.jpa.JPAExpressions;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import org.springframework.data.domain.Page;
@@ -38,15 +42,7 @@ class TransactionQueryRepositoryImpl implements TransactionQueryRepository {
 
     @Override
     public Page<TransactionRecordEntity> findPage(UUID userId, TransactionFilter filter, Pageable pageable) {
-        Predicate[] conditions = {
-            TRANSACTION.userId.eq(userId),
-            filter.batchId() == null ? null : TRANSACTION.batchId.eq(filter.batchId()),
-            approvedAt(filter.year(), filter.month()),
-            filter.status() == null ? null : effectiveStatusIs(TRANSACTION, filter.status()),
-            filter.classificationStatus() == null
-                ? null : TRANSACTION.classificationStatus.eq(filter.classificationStatus().name()),
-            filter.verdict() == null ? null : currentVerdict(filter.verdict().name()),
-        };
+        Predicate[] conditions = conditions(userId, filter, null, null);
         List<TransactionRecordEntity> rows = queryFactory.selectFrom(TRANSACTION)
             .where(conditions)
             .orderBy(TRANSACTION.approvedAt.desc(), TRANSACTION.id.desc())
@@ -55,6 +51,48 @@ class TransactionQueryRepositoryImpl implements TransactionQueryRepository {
             .fetch();
         return PageableExecutionUtils.getPage(rows, pageable,
             () -> queryFactory.select(TRANSACTION.count()).from(TRANSACTION).where(conditions).fetchOne());
+    }
+
+    @Override
+    public TransactionStats stats(UUID userId, TransactionFilter filter, String category, String merchant,
+                                  TransactionStats.GroupBy groupBy, TransactionStats.Order order, int limit) {
+        Predicate[] conditions = conditions(userId, filter, category, merchant);
+        Tuple total = queryFactory.select(TRANSACTION.count(), TRANSACTION.amount.sumLong().coalesce(0L))
+            .from(TRANSACTION).where(conditions).fetchOne();
+        List<TransactionRecordEntity> top = queryFactory.selectFrom(TRANSACTION)
+            .where(conditions)
+            .orderBy(TRANSACTION.amount.desc(), TRANSACTION.approvedAt.desc(), TRANSACTION.id.desc())
+            .limit(limit)
+            .fetch();
+        StringPath key = groupBy == TransactionStats.GroupBy.CATEGORY ? TRANSACTION.merchantCategory : TRANSACTION.merchantNorm;
+        NumberExpression<Long> count = TRANSACTION.count();
+        NumberExpression<Long> sum = TRANSACTION.amount.sumLong();
+        List<TransactionStats.Group> groups = queryFactory.select(key, count, sum)
+            .from(TRANSACTION).where(conditions)
+            .groupBy(key)
+            .orderBy(order == TransactionStats.Order.COUNT ? count.desc() : sum.desc(),
+                order == TransactionStats.Order.COUNT ? sum.desc() : count.desc(), key.asc())
+            .limit(limit)
+            .fetch().stream()
+            .map(row -> new TransactionStats.Group(row.get(key), row.get(count), row.get(sum)))
+            .toList();
+        return new TransactionStats(total == null ? 0 : total.get(0, Long.class), total == null ? 0 : total.get(1, Long.class),
+            top.stream().map(TransactionRecordEntity::toDetail).toList(), groups);
+    }
+
+    private static Predicate[] conditions(UUID userId, TransactionFilter filter, String category, String merchant) {
+        return new Predicate[] {
+            TRANSACTION.userId.eq(userId),
+            filter.batchId() == null ? null : TRANSACTION.batchId.eq(filter.batchId()),
+            approvedAt(filter.year(), filter.month()),
+            filter.status() == null ? null : effectiveStatusIs(TRANSACTION, filter.status()),
+            filter.classificationStatus() == null
+                ? null : TRANSACTION.classificationStatus.eq(filter.classificationStatus().name()),
+            filter.verdict() == null ? null : currentVerdict(filter.verdict().name()),
+            category == null ? null : TRANSACTION.merchantCategory.containsIgnoreCase(category),
+            merchant == null ? null
+                : TRANSACTION.merchantNorm.containsIgnoreCase(merchant).or(TRANSACTION.merchantRaw.containsIgnoreCase(merchant)),
+        };
     }
 
     /**

@@ -7,6 +7,7 @@ import com.ktc4.pusan4.judgment.domain.PendingTotal;
 import com.ktc4.pusan4.judgment.domain.Question;
 import com.ktc4.pusan4.judgment.domain.QuestionGroup;
 import com.ktc4.pusan4.judgment.domain.QuestionStatus;
+import com.ktc4.pusan4.judgment.domain.RuleSet;
 import com.ktc4.pusan4.judgment.domain.UserFact;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepository.AnswerTarget;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepository.SiblingRef;
@@ -47,6 +48,7 @@ public class QuestionAnswerService {
     private final QuestionQueryService queryService;
     private final JudgmentExecutor executor;
     private final LimitSettlementService limitSettlement;
+    private final RuleSet rules;
     private final Clock clock;
 
     public QuestionAnswerService(
@@ -57,6 +59,7 @@ public class QuestionAnswerService {
         QuestionQueryService queryService,
         JudgmentExecutor executor,
         LimitSettlementService limitSettlement,
+        RuleSet rules,
         Clock clock
     ) {
         this.questionRepository = questionRepository;
@@ -66,6 +69,7 @@ public class QuestionAnswerService {
         this.queryService = queryService;
         this.executor = executor;
         this.limitSettlement = limitSettlement;
+        this.rules = rules;
         this.clock = clock;
     }
 
@@ -138,8 +142,8 @@ public class QuestionAnswerService {
      * Batch 의 PENDING 질문 중 factType 이 같은 그룹을 한 번에 답한다. 그룹(groupKey)마다 UserFact 를 하나 만들고,
      * 모든 답을 기록한 뒤 영향받는 거래를 한 번씩만 재판정한다. 그룹마다 재판정하면 앞 그룹의 재판정이
      * 같은 거래의 다른 질문을 취소해 뒤 그룹의 답을 기록할 수 없다.
-     * 소명 대기 거래의 질문이 섞인 그룹은 통째로 뺀다(QuestionGroup.bulkAnswerable). 가맹점 단위 UserFact 가
-     * 같은 가맹점의 소명 대기 거래를 소명 없이 풀지 않게 하려는 것이다.
+     * 소명 대기 거래의 질문이 섞인 그룹은 value 가 불가 추정을 확정하는 답일 때만 함께 답한다(QuestionGroup.bulkAnswerable).
+     * 불가를 푸는 답(업무미팅 등)을 소명 없이 한꺼번에 넣지 않게 하려는 것이다.
      */
     @Transactional
     public BulkAnswerResult bulkAnswer(UUID userId, UUID batchId, String factType, String value) {
@@ -170,7 +174,7 @@ public class QuestionAnswerService {
             .filter(group -> merchants == null || merchants.contains(group.merchant()))
             .toList();
         AnswerSource source = merchants == null ? AnswerSource.BULK : AnswerSource.ASSISTANT;
-        List<QuestionGroup> targets = sameType.stream().filter(QuestionGroup::bulkAnswerable).toList();
+        List<QuestionGroup> targets = sameType.stream().filter(group -> group.bulkAnswerable(value, rules)).toList();
         if (targets.stream().flatMap(group -> group.questions().stream())
             .anyMatch(question -> !question.options().isEmpty() && !question.options().contains(value))) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_ANSWER_VALUE",

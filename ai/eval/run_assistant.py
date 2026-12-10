@@ -57,9 +57,11 @@ def keys(p: dict, fake: FakeBackend | None = None) -> list[str]:
             if "groups" in item:
                 out += [f"answer {ids[0]} {item['value']}" for ids in item["groups"]]
             elif fake is not None:
-                # 가맹점 조건 항목은 적용 시 서버가 푸는 비소명 대기 그룹과 맞춘다
+                # 가맹점 조건 항목은 적용 시 서버가 푸는 그룹과 맞춘다. 소명 대기는 불가를 확정하는 답일 때만 풀린다
+                confirming = {g["questionIds"][0]: g["confirmingValues"] for g in fake._groups()}
                 out += [f"answer {q[0]} {item['value']}" for q in fake.questions
-                        if q[2] == item["factType"] and fake._txn(q[6])[3] == item["merchant"] and q[5]]
+                        if q[2] == item["factType"] and fake._txn(q[6])[3] == item["merchant"]
+                        and (q[5] or item["value"] in confirming[q[0]])]
             else:
                 out.append(f"answers {item['factType']} {item['merchant']} {item['value']}")
         return out

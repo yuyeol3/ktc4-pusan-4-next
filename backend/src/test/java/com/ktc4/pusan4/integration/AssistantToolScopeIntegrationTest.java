@@ -51,6 +51,8 @@ class AssistantToolScopeIntegrationTest {
         "/api/v1/transactions/{tx}",
         "/api/v1/transactions?batchId={batch}",
         "/api/v1/transactions?year=2025",
+        "/api/v1/transactions/stats?batchId={batch}",
+        "/api/v1/transactions/stats?year=2025&groupBy=CATEGORY",
         "/api/v1/judgments?transactionId={tx}",
         "/api/v1/judgments?batchId={batch}",
         "/api/v1/judgments/summary?batchId={batch}",

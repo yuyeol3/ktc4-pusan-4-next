@@ -10,6 +10,7 @@ import com.ktc4.pusan4.transaction.api.SourceStatus;
 import com.ktc4.pusan4.transaction.api.UserInclusion;
 import com.ktc4.pusan4.transaction.domain.TransactionDetail;
 import com.ktc4.pusan4.transaction.domain.TransactionFilter;
+import com.ktc4.pusan4.transaction.domain.TransactionStats;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -58,6 +59,13 @@ public class TransactionService {
     public Page<TransactionDetail> list(UUID userId, TransactionFilter filter, int page, int size) {
         return queryRepository.findPage(userId, filter, PageRequest.of(page, size))
             .map(TransactionRecordEntity::toDetail);
+    }
+
+    /** 거래 집계 (api.md 3.4 거래 집계). 조건은 list 와 같고 category·merchant 를 더한다. */
+    @Transactional(readOnly = true)
+    public TransactionStats stats(UUID userId, TransactionFilter filter, String category, String merchant,
+                                  TransactionStats.GroupBy groupBy, TransactionStats.Order order, int limit) {
+        return queryRepository.stats(userId, filter, category, merchant, groupBy, order, limit);
     }
 
     @Transactional(readOnly = true)

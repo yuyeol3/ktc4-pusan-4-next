@@ -46,6 +46,8 @@ QUESTIONS = [
     ("q-adobe", "merchant:Adobe", "결제기간", "이 결제는 몇 개월치인가요?", ["월 단위 결제", "연간 일시불"], True, "tx10"),
     ("q-pg", "transaction:tx16", "용도", "이 결제는 어떤 용도였나요?", ["업무", "개인"], True, "tx16"),
 ]
+# 소명 대기 질문을 불가 그대로 확정하는 답. rules/cards 의 verdict: 불가 선택지다(RuleSet.confirmingValues)
+CONFIRMING = {"WEEKEND_CAFE_PURPOSE": ["개인", "혼자작업"]}
 # 백엔드처럼 등급에 해당하지 않는 필드는 키째 뺀다(api.md 3.14). code 는 rules/cards 의 질문 코드다.
 SUGGESTIONS = [
     {"groupKey": "merchant:SK텔레콤", "factType": "전용여부", "code": "TELECOM_DEDICATION", "tier": "A", "value": "전용",
@@ -124,12 +126,14 @@ class FakeBackend:
         return tuple(row)
 
     def _groups(self) -> list[dict]:
+        code_of = {(s["groupKey"], s["factType"]): s["code"] for s in self.suggestions}
         groups = []
         for qid, key, fact, text, options, bulk, tid in self.questions:
             t = transaction(self._txn(tid))
+            confirming = [] if bulk else CONFIRMING.get(code_of.get((key, fact), ""), [])
             groups.append({"groupKey": key, "factType": fact, "status": {"code": "PENDING", "label": "대기"},
                            "questionIds": [qid], "count": 1, "totalAmount": t["amount"], "questionText": text,
-                           "options": options, "answer": None, "bulkAnswerable": bulk,
+                           "options": options, "answer": None, "bulkAnswerable": bulk, "confirmingValues": confirming,
                            "transactions": [{"questionId": qid, "transactionId": tid, "overridden": False,
                                              **{k: t[k] for k in ("approvedAt", "merchantRaw", "merchantNorm",
                                                                   "merchantCategory", "amount", "installmentMonths")}}]})
@@ -157,6 +161,7 @@ class FakeBackend:
                 "questionCount": sum(g["count"] for g in gs),
                 "totalAmount": sum(g["totalAmount"] for g in gs),
                 "awaiting": awaiting,
+                "confirmingValues": first["confirmingValues"],
             })
         rows.sort(key=lambda r: (-r["questionCount"], -r["totalAmount"], r["merchant"]))
         return rows
@@ -197,6 +202,21 @@ class FakeBackend:
                  "options": q[4], "status": {"code": "PENDING", "label": "대기"}, "answer": None}
                 for q in self.questions if p.get("transactionId") in (None, q[6])]
             return {**page(items, number, size), "unresolved": unresolved_q}
+        if path == "/transactions/stats":
+            rows = [r for r in self.transactions
+                    if ("month" not in p or int(r[1][5:7]) == int(p["month"]))
+                    and ("verdict" not in p or r[6] == p["verdict"])
+                    and ("category" not in p or p["category"] in r[4])
+                    and ("merchant" not in p or p["merchant"].lower() in (r[2] + r[3]).lower())]
+            key = 4 if p.get("groupBy") == "CATEGORY" else 3
+            groups: dict[str, list] = {}
+            for r in rows:
+                groups.setdefault(r[key], []).append(r)
+            ranked = sorted(({"key": k, "count": len(v), "sum": sum(r[5] for r in v)} for k, v in groups.items()),
+                            key=lambda g: (-g["count"], -g["sum"]) if p.get("order") == "COUNT" else (-g["sum"], -g["count"]))
+            limit = int(p.get("limit", 10))
+            return {"count": len(rows), "sum": sum(r[5] for r in rows),
+                    "top": [transaction(r) for r in sorted(rows, key=lambda r: -r[5])[:limit]], "groups": ranked[:limit]}
         if path.startswith("/transactions/"):
             return transaction(self._txn(path.rsplit("/", 1)[1]))
         if path == "/transactions":
