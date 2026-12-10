@@ -19,16 +19,19 @@ export const MESSAGE_CHARS = 1000;
 const HISTORY_LIMIT = 20;
 const HISTORY_CHARS = 2000;
 
-/** 최근 20개, 각 2,000자. 서버는 대화를 저장하지 않아 매번 보낸다 */
+/**
+ * 최근 20개, 각 2,000자. 서버는 대화를 저장하지 않아 매번 보낸다. 답에는 서버가 준 서명을 붙인다.
+ * 서버는 답을 같은 2,000자로 잘라 서명한다(HistorySignature.CONTENT_CHARS)
+ */
 export const trimHistory = (messages: AssistantMessage[]): AssistantMessage[] =>
-messages.slice(-HISTORY_LIMIT).map((m) => ({ role: m.role, content: m.content.slice(0, HISTORY_CHARS) }));
+messages.slice(-HISTORY_LIMIT).map((m) => ({ role: m.role, content: m.content.slice(0, HISTORY_CHARS), sig: m.sig }));
 
 /**
  * 비서에게 보낼 대화. 화면이 혼자 답한 문답(도움말·다음 할 일)은 뺀다 — 비서가 하지 않은 말을 비서의 말로
  * 넘기지 않고, 긴 도움말 문구가 20개 한도를 차지하지 않게 한다
  */
-export const historyOf = (entries: {role: AssistantMessage['role'];content: string;local?: boolean;}[]): AssistantMessage[] =>
-trimHistory(entries.filter((entry) => !entry.local).map(({ role, content }) => ({ role, content })));
+export const historyOf = (entries: {role: AssistantMessage['role'];content: string;local?: boolean;sig?: string;}[]): AssistantMessage[] =>
+trimHistory(entries.filter((entry) => !entry.local).map(({ role, content, sig }) => ({ role, content, sig })));
 
 /**
  * 비서가 이동을 제안할 수 있는 화면과 그 이름. 경로는 ai/assistant/tools.py ROUTES 와 같고, 이름은 화면 이름을 따른다.

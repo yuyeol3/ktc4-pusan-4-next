@@ -21,6 +21,8 @@ export interface ChatEntry {
   next?: NextAnswers;
   /** 이 턴에 저장한 기억이나 「기억한 것」 목록. 줄마다 [지우기]가 붙는다 (agent-secretary.md 3.2) */
   memory?: MemoryLine[];
+  /** 비서의 답에 서버가 붙인 서명. 다음 턴 기록에 그대로 보낸다 */
+  sig?: string;
 }
 
 /** 기억 한 줄. LIST 는 「기억한 것」 목록의 줄이다 */

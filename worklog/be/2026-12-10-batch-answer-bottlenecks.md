@@ -59,3 +59,36 @@
 ### 남은 것 · 아는 문제
 
 - 운영 VM(1 vCPU) 에서 4,000건 이상 적용·되돌리기 실제 체감 시간을 배포 후 확인해야 한다.
+
+## 22:31 비서 대화 기록 HMAC 서명
+
+- 브랜치: feature/assistant-history-signature
+- 커밋: c896e28d (1개)
+- 주요파일: assistant/HistorySignature.java, assistant/AssistantRelayService.java, frontend/src/components/assistant/logic.ts
+
+### 한 일
+
+- 백엔드가 답마다 (사용자, `sessionId`, 그 턴의 사용자 말, 답 앞 2,000자)에 HMAC-SHA256 서명을 붙여 `ChatResponse.sig`로 돌려준다
+- 다음 턴 `history`가 (사용자 말, 서명이 맞는 답) 쌍으로만 되어 있을 때만 AI 서버로 넘긴다. 아니면 오류 없이 기록을 빼고 `message`만 보낸다. `sig`는 AI 서버로 넘기지 않는다(`AiChatRequest.Message`)
+- 키는 `app.auth.jwt-secret`에서 용도("assistant-history")를 나눠 만든다. 비면 기동마다 새 키다
+- FE: 답 항목에 `sig`를 보관하고 `historyOf`/`trimHistory`가 그대로 싣는다
+- 문서: api.md 3.14 요청·응답, agent-secretary.md 3.2 보안 표와 9장 `history`
+
+### 왜 이렇게 했나
+
+- 발표 한계 항목 「이력은 여전히 브라우저가 보낸다」. 기억은 이번 턴 메시지로만 인용을 대조해 막았지만, 카드 인용 검사(`_check_quote`)와 답 검증 출처는 이력 속 사용자 말을 믿었다. 지어낸 비서의 말도 프롬프트에 그대로 실렸다
+- 서버 세션(Redis)은 C-12(대화를 서버에 저장하지 않는다)를 뒤집어야 해서, 저장 없이 검증할 수 있는 서명을 골랐다
+- 거절(400) 대신 기록을 빼는 것은 재기동·배포로 키가 바뀐 뒤 열려 있던 대화가 막히지 않게 하려고다. 위조한 기록이 모델에 닿지 않는 것은 같다
+- 화면이 기록을 2,000자로 잘라 보내므로 서버도 답을 같은 길이로 잘라 서명한다
+
+### 확인
+
+- BE 단위 테스트 509개, `pmdMain`·`pmdTest`·`cpdMain` 통과. `HistorySignatureTest` 5개(답·사용자 말 수정, 다른 사용자·세션, 서명 없음·깨짐, 짝 안 맞음, 다른 키, 2,000자 자른 답)
+- BE 통합: `AssistantRelayIntegrationTest` 8, `UserMemoryIntegrationTest` 11, `AssistantToolScopeIntegrationTest` 22 통과. 중계에서 서명 확인을 빼면 새 테스트가 실패하는 것을 봤다
+- FE `typecheck`, `lint`, `check:tokens`, vitest 418개 통과. 프로바이더에서 `sig`를 빼면 새 화면 테스트가 실패하는 것을 봤다
+
+### 남은 것 · 아는 문제
+
+- 같은 세션 안에서 앞쪽 문답을 빼는 것은 막지 않는다(기록은 잘라 보내야 한다)
+- 배포 순간 열려 있던 대화는 서명이 없어 한 번 기록 없이 이어진다
+- 브라우저에서 직접 보지 못했다. 배포 뒤 확인이 필요하다

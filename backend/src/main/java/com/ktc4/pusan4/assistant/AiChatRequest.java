@@ -15,18 +15,25 @@ import java.util.UUID;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 record AiChatRequest(
     String message,
-    List<ChatRequest.Message> history,
+    List<Message> history,
     ChatRequest.Context context,
     String sessionId,
     List<Memory> memories
 ) {
 
+    /** 서명(sig)은 백엔드만 본다. AI 서버와 추적에는 보내지 않는다 */
+    record Message(String role, String content) {
+    }
+
     /** 지시문에는 정리한 한 줄만 싣는다. 사용자의 말(quote)은 질문 채우기 근거로만 쓴다. */
     record Memory(UUID id, String fact) {
     }
 
-    static AiChatRequest of(ChatRequest request, List<UserMemory> memories) {
-        return new AiChatRequest(request.message(), request.history(), request.context(), request.sessionId(),
+    /** history 는 서명을 확인한 기록이다(HistorySignature). 맞지 않으면 null 을 받아 싣지 않는다 */
+    static AiChatRequest of(ChatRequest request, List<ChatRequest.Message> history, List<UserMemory> memories) {
+        return new AiChatRequest(request.message(),
+            history == null ? null : history.stream().map(message -> new Message(message.role(), message.content())).toList(),
+            request.context(), request.sessionId(),
             memories.isEmpty() ? null : memories.stream().map(memory -> new Memory(memory.id(), memory.fact())).toList());
     }
 }

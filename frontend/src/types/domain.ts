@@ -632,6 +632,8 @@ export interface RuleCandidate {
 export interface AssistantMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** 비서의 답에만. 그 답의 응답에 온 sig 를 그대로 싣는다. 맞지 않으면 서버가 기록을 빼고 보낸다 */
+  sig?: string;
 }
 
 /** 지금 화면과 보고 있는 대상. 없으면 null */
@@ -682,6 +684,8 @@ export interface AssistantChatResponse {
   traceId: string | null;
   /** 이 턴에 서버가 저장한 기억 작업 (api.md 3.14 기억). 없으면 빈 배열이나 undefined */
   memoryUpdates?: MemoryUpdate[];
+  /** 이 문답의 서명. 다음 턴 history 의 이 답에 붙인다 */
+  sig?: string;
 }
 
 /** Really 가 대화에서 정리해 둔 사실 한 줄과 그 근거가 된 사용자의 말 (agent-secretary.md 3.2) */

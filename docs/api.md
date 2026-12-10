@@ -3109,7 +3109,7 @@ Question을 삭제하지 않고 상태를 남겨 판정 이력을 보존한다.
 ```json
 {
   "message": "토요일 스타벅스는 클라이언트 미팅이었어",
-  "history": [{ "role": "user", "content": "..." }, { "role": "assistant", "content": "..." }],
+  "history": [{ "role": "user", "content": "..." }, { "role": "assistant", "content": "...", "sig": "Xk3..." }],
   "context": { "screen": "/questions", "batchId": "0199aa11-...", "transactionId": null, "year": 2026 },
   "sessionId": "browser-conv-1"
 }
@@ -3118,18 +3118,21 @@ Question을 삭제하지 않고 상태를 남겨 판정 이력을 보존한다.
 | 필드 | 규칙 |
 | --- | --- |
 | message | 1~1,000자 |
-| history | 20개 이하. `role`은 `user`·`assistant`, `content`는 2,000자 이하 |
+| history | 20개 이하. `role`은 `user`·`assistant`, `content`는 2,000자 이하. `assistant`에는 그 답의 응답에 온 `sig`를 그대로 싣는다. (사용자 말, 서명된 답) 쌍으로만 되어 있고 서명이 모두 맞아야 AI 서버로 보낸다. 아니면 오류 없이 기록을 빼고 `message`만 보낸다 |
 | context.screen | 200자 이하 |
 | context.batchId · transactionId | 있으면 요청한 사용자의 것이어야 한다. 아니면 `404 BATCH_NOT_FOUND` · `404 TRANSACTION_NOT_FOUND` |
 | context.year | 2000~2100 |
 | sessionId | 영문·숫자·`-`·`_`, 64자 이하 |
 
-응답 `200`은 AI 서버의 `answer`, `proposals`, `traceId`와 이 턴에 반영한 기억(`memoryUpdates`)이다.
+응답 `200`은 AI 서버의 `answer`, `proposals`, `traceId`와 이 턴에 반영한 기억(`memoryUpdates`), 이 문답의 서명(`sig`)이다.
 
 ```json
 { "answer": "...", "proposals": [], "traceId": "...",
-  "memoryUpdates": [{ "op": "ADD", "id": "0199mem-...", "fact": "스타벅스 센텀점은 거래처 미팅용" }] }
+  "memoryUpdates": [{ "op": "ADD", "id": "0199mem-...", "fact": "스타벅스 센텀점은 거래처 미팅용" }],
+  "sig": "Xk3..." }
 ```
+
+- `sig`는 (사용자, `sessionId`, 이번 `message`, `answer` 앞 2,000자)의 HMAC-SHA256(base64url)이다. 키는 JWT 서명 키에서 용도를 나눠 만든다. 서버는 서명도 대화도 저장하지 않는다(C-12). 키가 바뀌면(재기동) 열려 있던 대화는 기록 없이 이어진다.
 
 - 기억(아래 「기억」)은 서버가 DB 에서 읽어 AI 서버 요청에 싣는다. 브라우저가 보낸 `memories` 필드는 받지 않는다.
 - AI 서버는 기억 작업(`ADD`·`UPDATE`·`DELETE`)을 돌려줄 뿐 저장하지 않는다. 서버가 아래 규칙으로 다시 보고 맞는 것만 반영한다. 맞지 않는 작업은 버리고 대화는 그대로 답한다.

@@ -148,3 +148,19 @@ describe('Really 의 질문 답 묶음', () => {
     expect(container.textContent).toContain('질문 3개에 답하고 거래 3건을 다시 판정했습니다.');
   });
 });
+
+// 기억과 같은 패널 준비로 본다. 서버가 지어낸 기록을 걸러 내려면 화면이 답의 서명을 그대로 돌려보내야 한다 (agent-secretary.md 3.2 보안)
+describe('Really 의 대화 기록 서명', () => {
+  it('다음 턴 기록의 비서 답에 서버가 준 서명을 붙여 보낸다', async () => {
+    api.assistant.chat.mockResolvedValue({ answer: '확인했습니다.', proposals: [], traceId: 't', sig: 'sig-1' });
+    await mount();
+
+    await say('안녕');
+    await say('그럼 다음은?');
+
+    expect(api.assistant.chat).toHaveBeenLastCalledWith(expect.objectContaining({
+      message: '그럼 다음은?',
+      history: [{ role: 'user', content: '안녕' }, { role: 'assistant', content: '확인했습니다.', sig: 'sig-1' }]
+    }));
+  });
+});

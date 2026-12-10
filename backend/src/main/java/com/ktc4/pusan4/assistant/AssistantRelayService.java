@@ -7,6 +7,8 @@ import com.ktc4.pusan4.memory.domain.MemoryUpdate;
 import com.ktc4.pusan4.memory.persistence.UserMemoryService;
 import com.ktc4.pusan4.transaction.persistence.TransactionService;
 import com.ktc4.pusan4.transaction.persistence.UploadBatchService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -20,6 +22,8 @@ import java.util.UUID;
 @Service
 public class AssistantRelayService {
 
+    private static final Logger log = LoggerFactory.getLogger(AssistantRelayService.class);
+
     private final UploadBatchService batchService;
     private final TransactionService transactionService;
     private final AssistantRateLimiter rateLimiter;
@@ -27,6 +31,7 @@ public class AssistantRelayService {
     private final AssistantClient client;
     private final UserMemoryService memoryService;
     private final MemoryRuleCompiler ruleCompiler;
+    private final HistorySignature signature;
 
     AssistantRelayService(
         UploadBatchService batchService,
@@ -35,7 +40,8 @@ public class AssistantRelayService {
         AssistantTokenBudget tokenBudget,
         AssistantClient client,
         UserMemoryService memoryService,
-        MemoryRuleCompiler ruleCompiler
+        MemoryRuleCompiler ruleCompiler,
+        HistorySignature signature
     ) {
         this.batchService = batchService;
         this.transactionService = transactionService;
@@ -44,6 +50,7 @@ public class AssistantRelayService {
         this.client = client;
         this.memoryService = memoryService;
         this.ruleCompiler = ruleCompiler;
+        this.signature = signature;
     }
 
     public ChatResponse chat(UUID userId, String authorization, ChatRequest request) {
@@ -57,9 +64,16 @@ public class AssistantRelayService {
         }
         try (AssistantRateLimiter.Lease ignored = rateLimiter.acquire(userId)) {
             tokenBudget.check(userId);
-            AssistantClient.Reply reply = client.chat(authorization, AiChatRequest.of(request, memoryService.list(userId)));
+            // 서명이 맞지 않는 기록은 통째로 빼고 이번 말만 보낸다. 지어낸 비서의 말이나 사용자가 하지 않은 말이 모델과 인용 검사에 닿지 않는다.
+            // 거절하지 않는 것은 키가 바뀐(재기동) 뒤 열려 있던 대화도 이어지게 하려고다
+            boolean signed = signature.verifies(userId, request.sessionId(), request.history());
+            if (!signed) {
+                log.warn("비서 대화 기록의 서명이 맞지 않아 기록 없이 보낸다 user={}", userId);
+            }
+            AssistantClient.Reply reply = client.chat(authorization,
+                AiChatRequest.of(request, signed ? request.history() : null, memoryService.list(userId)));
             tokenBudget.record(userId, reply.usedTokens());
-            // 기억 작업의 인용은 이번 턴 메시지와 대조한다. 대화 기록은 브라우저가 고쳐 보낼 수 있다.
+            // 기억 작업의 인용은 이번 턴 메시지와만 대조한다. 기억은 매 턴 지시문에 실려 근거를 더 좁게 둔다(agent-secretary.md 3.2).
             List<MemoryUpdate> updates = memoryService.apply(userId, request.message(), reply.memory());
             List<UUID> changedIds = updates.stream()
                 .filter(update -> update.op() == MemoryOperation.Op.ADD || update.op() == MemoryOperation.Op.UPDATE)
@@ -69,7 +83,8 @@ public class AssistantRelayService {
             if (!changedIds.isEmpty()) {
                 ruleCompiler.compile(userId, memoryService.listByIds(userId, changedIds));
             }
-            return new ChatResponse(reply.answer(), reply.proposals(), reply.traceId(), updates);
+            return new ChatResponse(reply.answer(), reply.proposals(), reply.traceId(), updates,
+                signature.sign(userId, request.sessionId(), request.message(), reply.answer()));
         }
     }
 }

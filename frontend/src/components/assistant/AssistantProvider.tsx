@@ -94,7 +94,7 @@ export function AssistantProvider({ children }: {children: React.ReactNode;}) {
       const memory = memoryLines(reply.memoryUpdates);
       setEntries((prev) => [
       ...prev,
-      { id, role: 'assistant', content: reply.answer, proposals: toEntries(reply.proposals), memory }]
+      { id, role: 'assistant', content: reply.answer, proposals: toEntries(reply.proposals), memory, sig: reply.sig }]
       );
       if (subject) void findNext(id, subject, reply);
       // 기억이 바뀌면 질문 화면의 「말씀하신 내용으로 채울 수 있는 답」을 다시 읽게 한다
