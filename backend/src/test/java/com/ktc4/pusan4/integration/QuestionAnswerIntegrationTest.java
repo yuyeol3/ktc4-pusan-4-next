@@ -670,6 +670,39 @@ class QuestionAnswerIntegrationTest {
     }
 
     @Test
+    void transaction_stats_count_the_whole_filter_and_rank_merchants_and_amounts() throws Exception {
+        // given: 평일 스타벅스 둘(확인 필요), 주말 김밥천국 하나(불가), 이디야 하나
+        UUID firstStarbucks = insertTransaction("카페", "스타벅스", 4_500L);
+        UUID secondStarbucks = insertTransaction("카페", "스타벅스", 5_000L);
+        UUID weekend = insertTransaction("음식점", "김밥천국", 12_000L, "2025-10-11");
+        UUID ediya = insertTransaction("카페", "이디야", 3_000L);
+        List.of(firstStarbucks, secondStarbucks, weekend, ediya).forEach(this::judge);
+
+        // when / then: 건수 순 가맹점과 금액 큰 거래
+        mockMvc.perform(get("/api/v1/transactions/stats").param("batchId", batchId.toString())
+                .param("order", "COUNT").param("limit", "2"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.count").value(4))
+            .andExpect(jsonPath("$.sum").value(24_500))
+            .andExpect(jsonPath("$.groups.length()").value(2))
+            .andExpect(jsonPath("$.groups[0].key").value("스타벅스"))
+            .andExpect(jsonPath("$.groups[0].count").value(2))
+            .andExpect(jsonPath("$.groups[0].sum").value(9_500))
+            .andExpect(jsonPath("$.top[0].id").value(weekend.toString()))
+            .andExpect(jsonPath("$.top[1].id").value(secondStarbucks.toString()));
+
+        // when / then: 판정과 카테고리 조건
+        mockMvc.perform(get("/api/v1/transactions/stats").param("batchId", batchId.toString()).param("verdict", "UNAVAILABLE"))
+            .andExpect(jsonPath("$.count").value(1))
+            .andExpect(jsonPath("$.groups[0].key").value("김밥천국"));
+        mockMvc.perform(get("/api/v1/transactions/stats").param("batchId", batchId.toString())
+                .param("category", "카페").param("groupBy", "CATEGORY"))
+            .andExpect(jsonPath("$.count").value(3))
+            .andExpect(jsonPath("$.groups[0].key").value("카페"))
+            .andExpect(jsonPath("$.groups[0].sum").value(12_500));
+    }
+
+    @Test
     void bulk_answer_waits_for_the_user_lock_before_reading_its_targets() throws Exception {
         // given: 카페 용도 질문. 다른 응답이 사용자 락을 잡은 채 그 질문을 취소하고 아직 커밋하지 않았다
         UUID cafe = insertTransaction("카페", "스타벅스");

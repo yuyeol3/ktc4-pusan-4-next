@@ -1262,6 +1262,27 @@ approvedAt DESC, id DESC
 
 ---
 
+## `GET /api/v1/transactions/stats`
+
+거래 집계. 비서가 목록을 페이지로 넘기며 세지 않고 「금액 큰 세 건」, 「불가가 가장 많은 가맹점」에 답하게 하려는 것이다.
+
+| 쿼리 | 규칙 |
+| --- | --- |
+| batchId · year · month · status · verdict | 거래 목록(`GET /transactions`)과 같다 |
+| category | `merchantCategory` 부분 일치(대소문자 무시) |
+| merchant | `merchantNorm` 또는 `merchantRaw` 부분 일치(대소문자 무시) |
+| groupBy | `MERCHANT`(기본, `merchantNorm`) 또는 `CATEGORY` |
+| order | 묶음 정렬. `AMOUNT`(기본, 합계 큰 순) 또는 `COUNT`(건수 많은 순) |
+| limit | 1~50, 기본 10. `top`과 `groups`의 개수 |
+
+```json
+{ "count": 4, "sum": 24500,
+  "top": [ /* 거래 목록의 항목과 같은 모양, 금액 큰 순 */ ],
+  "groups": [{ "key": "스타벅스", "count": 2, "sum": 9500 }] }
+```
+
+`count`·`sum`은 조건에 맞는 거래 전체다(잘리지 않는다). 남의 거래는 섞이지 않는다.
+
 ## `GET /api/v1/transactions/{transactionId}`
 
 ```

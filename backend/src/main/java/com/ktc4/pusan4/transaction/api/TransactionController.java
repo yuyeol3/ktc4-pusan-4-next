@@ -5,6 +5,7 @@ import com.ktc4.pusan4.shared.api.ErrorResponse;
 import com.ktc4.pusan4.shared.api.PageResponse;
 import com.ktc4.pusan4.shared.auth.CurrentUser;
 import com.ktc4.pusan4.transaction.domain.TransactionFilter;
+import com.ktc4.pusan4.transaction.domain.TransactionStats;
 import com.ktc4.pusan4.transaction.persistence.ClassificationReviewService;
 import com.ktc4.pusan4.transaction.persistence.TransactionService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -16,6 +17,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -58,6 +60,33 @@ public class TransactionController {
         TransactionFilter filter = new TransactionFilter(batchId, year, month, status, classificationStatus, verdict);
         return PageResponse.of(transactionService.list(currentUser.id(), filter, page, size)
             .map(TransactionResponse::from));
+    }
+
+    @Operation(summary = "거래 집계",
+        description = "조건은 거래 목록과 같고 category·merchant(부분 일치)를 더한다. 조건에 맞는 거래 전체의 건수·합계, "
+            + "금액 큰 거래 limit 건, groupBy(MERCHANT·CATEGORY)별 건수·합계를 order(AMOUNT·COUNT) 내림차순 limit 개 준다. "
+            + "비서가 목록을 넘기며 세지 않게 하려는 것이다. api.md 3.4 거래 집계")
+    @GetMapping("/stats")
+    public TransactionStatsResponse stats(
+        CurrentUser currentUser,
+        @RequestParam(required = false) UUID batchId,
+        @RequestParam(required = false) Integer year,
+        @RequestParam(required = false) @Min(1) @Max(12) Integer month,
+        @RequestParam(required = false) SourceStatus status,
+        @RequestParam(required = false) Verdict verdict,
+        @RequestParam(required = false) @Size(max = 100) String category,
+        @RequestParam(required = false) @Size(max = 100) String merchant,
+        @RequestParam(defaultValue = "MERCHANT") TransactionStats.GroupBy groupBy,
+        @RequestParam(defaultValue = "AMOUNT") TransactionStats.Order order,
+        @RequestParam(defaultValue = "10") @Min(1) @Max(50) int limit
+    ) {
+        TransactionFilter filter = new TransactionFilter(batchId, year, month, status, null, verdict);
+        return TransactionStatsResponse.from(transactionService.stats(currentUser.id(), filter,
+            blankToNull(category), blankToNull(merchant), groupBy, order, limit));
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
     }
 
     @Operation(summary = "거래 상세")
