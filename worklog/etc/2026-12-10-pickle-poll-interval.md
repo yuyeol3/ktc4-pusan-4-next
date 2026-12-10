@@ -23,3 +23,12 @@
 ## 남은 것 · 아는 문제
 
 - `vm-setup.sh` 가 `.timer` 파일을 `/etc/systemd/system/` 로 복사해 두는 구조이므로, 머지 후 VM 에서 `.timer` 복사 및 `systemctl daemon-reload && systemctl restart ktc4-pickle-poll.timer` 를 1회 실행해야 30초 주기가 적용된다.
+
+## 17:10 산학협력실무 최종 발표 슬라이드
+
+- 브랜치: docs/final-presentation, 커밋 71eee68d
+- `docs/final-presentation/index.html`: 12/11 수업 최종 발표용 웹 슬라이드 15장. 주제와 선택 이유, 개발 결과(구조, 화면, 숫자, 라이브 시연), 카테캠 이후 개선(멘토 피드백 대응, 기억과 신뢰 경계, 1만 건 성능, pickle 이전), 의의와 한계 순서다.
+- 디자인은 프론트 토큰(Pretendard, 흰 바탕, accent #2C6AE8, 판정색은 판정 배지에만)을 쓰고, 10/23 수업 시연 페이지(taxmate-midterm-slides/demo-day)의 슬라이드쇼 방식(←/→, F 전체 화면, 화면에 맞춰 줄이기)과 영수증·도장 표지를 가져왔다.
+- 화면 GIF 는 `docs/img/readme/` 를 상대 경로로 쓴다. 데모 서버 주소는 `ktc4-pusan-4.duckdns.org` 만 적었다(사용자 결정).
+- 확인: 헤드리스 Chrome 1440x900 으로 15장을 찍어 넘침과 겹침을 봤다.
+- 남은 것: 기억 화면(9장)은 HTML 로 다시 그린 예시이고 숫자는 지어 넣었다(슬라이드에 예시라고 표시). 시연 순서의 「스타벅스 센텀점」 예시가 시연 데이터에 있는지 확인하지 않았다. 화면 GIF 는 카테캠 기간 것이다.
