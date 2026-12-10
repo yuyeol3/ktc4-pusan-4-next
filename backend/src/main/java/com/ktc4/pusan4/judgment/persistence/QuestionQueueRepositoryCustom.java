@@ -41,10 +41,48 @@ interface QuestionQueueRepositoryCustom {
     // 일괄·묶음 응답의 question_queue 갱신을 묶음 단위로 보낸다(reWriteBatchedInserts 가 UPDATE 에는 적용되지 않음).
     void recordAnswers(Map<UUID, UUID> factIdByQuestionId, OffsetDateTime answeredAt);
 
+    void insertPendingAll(List<NewQuestionRow> rows);
+
+    List<AnswerTargetRef> findAnswerTargetRefs(Collection<UUID> questionIds, UUID userId);
+
+    void withdrawAnswers(Collection<UUID> questionIds);
+
     record PendingCount(long count, Long amount) {
     }
 
     record MemberRow(UUID id, UUID batchId, String groupKey, String factType, String status, UUID transactionId,
                      LocalDate approvedAt, long amount) {
+    }
+
+    record NewQuestionRow(
+        UUID id,
+        UUID judgmentId,
+        String reasonCode,
+        String questionText,
+        String groupKey,
+        String factType,
+        List<String> options
+    ) {
+    }
+
+    record AnswerTargetRef(
+        UUID questionId,
+        UUID batchId,
+        String groupKey,
+        String factType,
+        String status,
+        List<String> options
+    ) {
+        boolean isCanceled() {
+            return "CANCELED".equals(status);
+        }
+
+        boolean isPending() {
+            return "PENDING".equals(status);
+        }
+
+        boolean accepts(String value) {
+            return options.isEmpty() || options.contains(value);
+        }
     }
 }

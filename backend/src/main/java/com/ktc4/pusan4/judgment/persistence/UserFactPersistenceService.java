@@ -2,6 +2,7 @@ package com.ktc4.pusan4.judgment.persistence;
 
 import com.ktc4.pusan4.judgment.domain.AnswerSource;
 import com.ktc4.pusan4.judgment.domain.UserFact;
+import com.ktc4.pusan4.judgment.persistence.UserFactRepositoryCustom.UserFactRow;
 import com.ktc4.pusan4.shared.UuidGenerator;
 import jakarta.persistence.NoResultException;
 import org.springframework.stereotype.Service;
@@ -73,21 +74,55 @@ public class UserFactPersistenceService {
         if (facts.isEmpty()) {
             return List.of();
         }
-        userFactRepository.lockUser(userId).orElseThrow(NoResultException::new);
-        Map<List<String>, Integer> versions = new HashMap<>();
-        userFactRepository.findMaxVersions(userId, batchId)
-            .forEach(row -> versions.put(List.of(row.scopeKey(), row.factType()), row.maxVersion()));
+        Map<List<String>, Integer> versions = loadMaxVersions(userId, batchId);
+        List<UserFactRow> rows = new ArrayList<>(facts.size());
         List<UUID> ids = new ArrayList<>(facts.size());
         for (FactToSave item : facts) {
             List<String> key = List.of(item.fact().scopeKey(), item.fact().factType());
             int version = versions.getOrDefault(key, 0) + 1;
             versions.put(key, version);
             UUID factId = uuidGenerator.generate();
-            userFactRepository.save(new UserFactEntity(
-                factId, userId, batchId, item.fact(), version, item.source(), item.evidence()));
+            rows.add(new UserFactRow(
+                factId, userId, batchId, item.fact().scopeKey(), item.fact().factType(),
+                item.fact().value(), version, item.source(), false, item.evidence()));
             ids.add(factId);
         }
+        userFactRepository.insertAll(rows);
         return ids;
+    }
+
+    /** 같은 Batch 의 여러 답 취소를 한 번에 저장한다(api.md 3.10 묶음 답 취소). */
+    @Transactional
+    public List<UUID> withdrawAll(UUID userId, UUID batchId, List<FactKey> keys) {
+        if (keys.isEmpty()) {
+            return List.of();
+        }
+        Map<List<String>, Integer> versions = loadMaxVersions(userId, batchId);
+        List<UserFactRow> rows = new ArrayList<>(keys.size());
+        List<UUID> ids = new ArrayList<>(keys.size());
+        for (FactKey factKey : keys) {
+            List<String> key = List.of(factKey.scopeKey(), factKey.factType());
+            int version = versions.getOrDefault(key, 0) + 1;
+            versions.put(key, version);
+            UUID factId = uuidGenerator.generate();
+            rows.add(new UserFactRow(
+                factId, userId, batchId, factKey.scopeKey(), factKey.factType(),
+                Map.of(), version, AnswerSource.USER, true, null));
+            ids.add(factId);
+        }
+        userFactRepository.insertAll(rows);
+        return ids;
+    }
+
+    private Map<List<String>, Integer> loadMaxVersions(UUID userId, UUID batchId) {
+        userFactRepository.lockUser(userId).orElseThrow(NoResultException::new);
+        Map<List<String>, Integer> versions = new HashMap<>();
+        userFactRepository.findMaxVersions(userId, batchId)
+            .forEach(row -> versions.put(List.of(row.scopeKey(), row.factType()), row.maxVersion()));
+        return versions;
+    }
+
+    public record FactKey(String scopeKey, String factType) {
     }
 
     public record FactToSave(UserFact fact, AnswerSource source, String evidence) {

@@ -269,6 +269,7 @@ class ApiResponseContractTest {
         given(questionAnswerService.answer(any(), any(), any(), any(), any()))
             .willReturn(new QuestionAnswerResult(1, UUID.fromString(ID), 1));
         given(questionAnswerService.withdraw(any(), any())).willReturn(new QuestionWithdrawResult(1, 1));
+        given(questionAnswerService.withdrawAll(any(), any())).willReturn(new QuestionWithdrawResult(1, 1));
         given(questionAnswerService.answerAll(any(), any()))
             .willReturn(new BatchAnswerResult(1, List.of(UUID.fromString(ID)), 1));
         given(questionQueryService.findPending(any(), any())).willReturn(List.of(question));
@@ -374,6 +375,9 @@ class ApiResponseContractTest {
                 """.formatted(ID), 200),
             Arguments.of("POST", "/api/v1/question-responses/withdraw", """
                 {"questionIds": ["%s"]}
+                """.formatted(ID), 200),
+            Arguments.of("POST", "/api/v1/question-responses/withdraw/batch", """
+                {"items": [{"questionIds": ["%s"]}]}
                 """.formatted(ID), 200),
             Arguments.of("POST", "/api/v1/question-responses/batch", """
                 {"items": [{"questionIds": ["%s"], "answer": {"value": "사업"}}]}

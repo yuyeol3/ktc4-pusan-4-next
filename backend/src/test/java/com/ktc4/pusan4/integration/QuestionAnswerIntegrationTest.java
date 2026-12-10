@@ -875,6 +875,74 @@ class QuestionAnswerIntegrationTest {
         assertThat(jdbcTemplate.queryForObject(
             "select count(*) from user_fact where batch_id = ? and source = 'MEMORY' and evidence = ?",
             Integer.class, batchId, convQuote)).isEqualTo(300);
+
+        // when: 같은 600개 그룹을 묶음 답 취소 한 번으로 되돌린다
+        StringBuilder withdrawItems = new StringBuilder();
+        for (int i = 0; i < pendingRows.size(); i++) {
+            if (i > 0) withdrawItems.append(',');
+            withdrawItems.append("{\"questionIds\": [\"%s\"]}".formatted(pendingRows.get(i).get("question_id")));
+        }
+        long withdrawStartedAt = System.nanoTime();
+        batchWithdraw(withdrawItems.toString())
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.withdrawnCount").value(600))
+            .andExpect(jsonPath("$.rejudgedTransactionCount").value(600));
+        long withdrawElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - withdrawStartedAt);
+
+        // then: 600건 모두 revision 3 NEEDS_REVIEW 로 돌아가고 새 PENDING 질문 600개, 2033년 접대비 한도 0행
+        assertThat(withdrawElapsedMs).isLessThan(10_000L);
+        assertThat(jdbcTemplate.queryForObject("""
+            select count(*) from transaction t
+            join judgment j on j.id = t.current_judgment_id
+            where t.batch_id = ? and j.verdict = 'NEEDS_REVIEW' and j.revision = 3
+            """, Integer.class, batchId)).isEqualTo(600);
+        assertThat(jdbcTemplate.queryForObject("""
+            select count(*) from question_queue q
+            join judgment j on j.id = q.judgment_id
+            join transaction t on t.id = j.transaction_id
+            where t.batch_id = ? and q.status = 'PENDING'
+            """, Integer.class, batchId)).isEqualTo(600);
+        assertThat(jdbcTemplate.queryForObject("""
+            select count(*) from limit_bucket_entry
+            where user_id = ? and tax_year = 2033 and bucket_code = '접대비'
+            """, Integer.class, USER_ID)).isZero();
+    }
+
+    @Test
+    void invalid_batch_withdraws_change_nothing_and_pending_is_idempotent() throws Exception {
+        UUID cafe = insertTransaction("카페", "스타벅스");
+        UUID telecom = insertTransaction("통신", "KT");
+        UUID pendingCafe = insertTransaction("카페", "이디야");
+        List.of(cafe, telecom, pendingCafe).forEach(this::judge);
+        UUID cafeQuestion = pendingQuestion(cafe, "용도");
+        UUID telecomQuestion = pendingQuestion(telecom, "전용여부");
+        UUID pendingQuestionId = pendingQuestion(pendingCafe, "용도");
+        answer(List.of(cafeQuestion), "업무미팅").andExpect(status().isOk());
+        answer(List.of(telecomQuestion), "전용").andExpect(status().isOk());
+
+        // 이미 대기만 담은 묶음 취소는 0건 멱등
+        batchWithdraw("{\"questionIds\": [\"%s\"]}".formatted(pendingQuestionId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.withdrawnCount").value(0))
+            .andExpect(jsonPath("$.rejudgedTransactionCount").value(0));
+
+        // 취소된 질문 ID 만들기
+        answer(List.of(pendingQuestionId), "개인").andExpect(status().isOk());
+        withdraw(List.of(pendingQuestionId)).andExpect(status().isOk());
+
+        String good = "{\"questionIds\": [\"%s\"]}".formatted(cafeQuestion);
+        batchWithdraw("").andExpect(status().isBadRequest());
+        batchWithdraw(good + ", {\"questionIds\": [\"%s\"]}".formatted(UUID.randomUUID()))
+            .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("QUESTION_NOT_FOUND"));
+        batchWithdraw(good + ", " + good)
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("QUESTION_GROUP_MISMATCH"));
+        batchWithdraw(good + ", {\"questionIds\": [\"%s\"]}".formatted(pendingQuestionId))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("QUESTION_NOT_ANSWERABLE"));
+        batchWithdraw(good + ", {\"questionIds\": [\"%s\"]}".formatted(otherBatchQuestion()))
+            .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("QUESTIONS_FROM_DIFFERENT_BATCHES"));
+
+        // 실패 시 앞 항목도 취소되지 않는다
+        assertThat(answeredQuestion(cafe, "용도")).isEqualTo(cafeQuestion);
     }
 
     @Test
@@ -1085,6 +1153,12 @@ class QuestionAnswerIntegrationTest {
 
     private ResultActions batchAnswer(String items) throws Exception {
         return mockMvc.perform(post("/api/v1/question-responses/batch")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\": [" + items + "]}"));
+    }
+
+    private ResultActions batchWithdraw(String items) throws Exception {
+        return mockMvc.perform(post("/api/v1/question-responses/withdraw/batch")
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"items\": [" + items + "]}"));
     }

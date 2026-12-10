@@ -10,6 +10,8 @@ import com.ktc4.pusan4.judgment.domain.QuestionStatus;
 import com.ktc4.pusan4.judgment.domain.UserFact;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepository.AnswerTarget;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepository.SiblingRef;
+import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepositoryCustom.AnswerTargetRef;
+import com.ktc4.pusan4.judgment.persistence.UserFactPersistenceService.FactKey;
 import com.ktc4.pusan4.shared.api.ApiException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -206,24 +208,20 @@ public class QuestionAnswerService {
         }
         limitSettlement.lockUser(userId);
         List<UUID> allIds = answers.stream().flatMap(answer -> answer.questionIds().stream()).toList();
-        Map<UUID, AnswerTarget> found = questionRepository.findAnswerTargets(allIds, userId).stream()
-            .collect(Collectors.toMap(target -> target.question().getId(), target -> target));
-        if (found.size() != new HashSet<>(allIds).size()) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "QUESTION_NOT_FOUND", "질문을 찾을 수 없습니다.");
-        }
+        Map<UUID, AnswerTargetRef> found = findAnswerTargetRefMap(allIds, userId);
         Set<List<String>> groups = new HashSet<>();
         Set<UUID> batches = new HashSet<>();
-        List<AnswerTarget> firsts = new ArrayList<>();
+        List<AnswerTargetRef> firsts = new ArrayList<>();
         for (BatchAnswer answer : answers) {
-            List<AnswerTarget> requested = answer.questionIds().stream().map(found::get).toList();
-            validateAnswerable(requested, answer.value());
+            List<AnswerTargetRef> requested = answer.questionIds().stream().map(found::get).toList();
+            validateAnswerableRefs(requested, answer.value());
             if (answer.source() == AnswerSource.MEMORY
-                && requested.stream().anyMatch(target -> !target.question().isPending())) {
+                && requested.stream().anyMatch(target -> !target.isPending())) {
                 throw new ApiException(HttpStatus.CONFLICT, "QUESTION_NOT_ANSWERABLE", "이미 답한 질문은 기억으로 채우지 않습니다.");
             }
-            AnswerTarget first = requested.getFirst();
+            AnswerTargetRef first = requested.getFirst();
             batches.add(first.batchId());
-            if (!groups.add(List.of(first.question().groupKey(), first.question().factType()))) {
+            if (!groups.add(List.of(first.groupKey(), first.factType()))) {
                 throw new ApiException(HttpStatus.CONFLICT, "QUESTION_GROUP_MISMATCH", "같은 질문을 두 번 답할 수 없습니다.");
             }
             firsts.add(first);
@@ -236,15 +234,106 @@ public class QuestionAnswerService {
         List<AnswerToRecord> toRecord = new ArrayList<>(answers.size());
         for (int i = 0; i < answers.size(); i++) {
             BatchAnswer answer = answers.get(i);
-            AnswerTarget first = firsts.get(i);
+            AnswerTargetRef first = firsts.get(i);
             toRecord.add(new AnswerToRecord(
-                first.question().groupKey(), first.question().factType(),
+                first.groupKey(), first.factType(),
                 answer.value(), answer.source(), answer.evidence()));
         }
         List<Answered> answered = recordAll(userId, batchId, toRecord);
         int rejudged = rejudge(userId, answered);
         return new BatchAnswerResult(answered.stream().mapToInt(Answered::questionCount).sum(),
             answered.stream().map(Answered::factId).toList(), rejudged);
+    }
+
+    /**
+     * 여러 그룹의 답을 한 트랜잭션에 취소하고 영향받는 거래를 한 번씩만 재판정한다 (api.md 3.10 묶음 답 취소).
+     */
+    @Transactional
+    public QuestionWithdrawResult withdrawAll(UUID userId, List<List<UUID>> questionIdGroups) {
+        limitSettlement.lockUser(userId);
+        List<AnswerTargetRef> firsts = validateWithdrawGroups(userId, questionIdGroups);
+        UUID batchId = firsts.getFirst().batchId();
+        Map<List<String>, List<SiblingRef>> siblingsByKey = nonCanceledSiblingsByKey(batchId);
+        List<AnswerTargetRef> toWithdraw = firsts.stream()
+            .filter(first -> hasAnsweredSibling(siblingsByKey, first))
+            .toList();
+        if (toWithdraw.isEmpty()) {
+            return new QuestionWithdrawResult(0, 0);
+        }
+        Map<String, List<UUID>> merchantTargets = merchantTargetsByName(
+            batchId, toWithdraw.stream().map(AnswerTargetRef::groupKey).toList());
+        List<UUID> factIds = userFactService.withdrawAll(userId, batchId, toWithdraw.stream()
+            .map(first -> new FactKey(first.groupKey(), first.factType()))
+            .toList());
+        List<UUID> answeredQuestionIds = new ArrayList<>();
+        List<Answered> withdrawnAnswered = buildWithdrawnAnswered(
+            toWithdraw, factIds, siblingsByKey, merchantTargets, answeredQuestionIds);
+        questionRepository.withdrawAnswers(answeredQuestionIds);
+        questionRepository.flushAndClear();
+        int rejudged = rejudge(userId, withdrawnAnswered);
+        return new QuestionWithdrawResult(answeredQuestionIds.size(), rejudged);
+    }
+
+    private List<AnswerTargetRef> validateWithdrawGroups(UUID userId, List<List<UUID>> questionIdGroups) {
+        List<UUID> allIds = questionIdGroups.stream().flatMap(List::stream).toList();
+        Map<UUID, AnswerTargetRef> found = findAnswerTargetRefMap(allIds, userId);
+        Set<List<String>> groups = new HashSet<>();
+        Set<UUID> batches = new HashSet<>();
+        List<AnswerTargetRef> firsts = new ArrayList<>(questionIdGroups.size());
+        for (List<UUID> questionIds : questionIdGroups) {
+            List<AnswerTargetRef> requested = questionIds.stream().map(found::get).toList();
+            validateOneGroupRefs(requested);
+            if (requested.stream().allMatch(AnswerTargetRef::isCanceled)) {
+                throw new ApiException(HttpStatus.CONFLICT, "QUESTION_NOT_ANSWERABLE", "취소된 질문은 답을 취소할 수 없습니다.");
+            }
+            AnswerTargetRef first = requested.getFirst();
+            batches.add(first.batchId());
+            if (!groups.add(List.of(first.groupKey(), first.factType()))) {
+                throw new ApiException(HttpStatus.CONFLICT, "QUESTION_GROUP_MISMATCH", "같은 질문을 두 번 취소할 수 없습니다.");
+            }
+            firsts.add(first);
+        }
+        if (batches.size() > 1) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "QUESTIONS_FROM_DIFFERENT_BATCHES",
+                "서로 다른 업로드의 질문을 함께 취소할 수 없습니다.");
+        }
+        return firsts;
+    }
+
+    private static boolean hasAnsweredSibling(
+        Map<List<String>, List<SiblingRef>> siblingsByKey, AnswerTargetRef first
+    ) {
+        return siblingsByKey.getOrDefault(List.of(first.groupKey(), first.factType()), List.of())
+            .stream()
+            .anyMatch(sibling -> "ANSWERED".equals(sibling.status()));
+    }
+
+    private static List<Answered> buildWithdrawnAnswered(
+        List<AnswerTargetRef> toWithdraw,
+        List<UUID> factIds,
+        Map<List<String>, List<SiblingRef>> siblingsByKey,
+        Map<String, List<UUID>> merchantTargets,
+        List<UUID> answeredQuestionIds
+    ) {
+        List<Answered> withdrawnAnswered = new ArrayList<>(toWithdraw.size());
+        for (int i = 0; i < toWithdraw.size(); i++) {
+            AnswerTargetRef first = toWithdraw.get(i);
+            List<SiblingRef> siblings = siblingsByKey.getOrDefault(
+                List.of(first.groupKey(), first.factType()), List.of());
+            int groupWithdrawn = 0;
+            Set<UUID> targets = new HashSet<>();
+            for (SiblingRef sibling : siblings) {
+                if ("ANSWERED".equals(sibling.status())) {
+                    answeredQuestionIds.add(sibling.questionId());
+                    groupWithdrawn += 1;
+                }
+                targets.add(sibling.transactionId());
+            }
+            addMerchantTargets(targets, first.groupKey(), merchantTargets);
+            int version = siblings.stream().mapToInt(SiblingRef::contextVersion).max().orElseThrow();
+            withdrawnAnswered.add(new Answered(factIds.get(i), groupWithdrawn, targets, version));
+        }
+        return withdrawnAnswered;
     }
 
     /**
@@ -255,18 +344,9 @@ public class QuestionAnswerService {
         if (items.isEmpty()) {
             return List.of();
         }
-        Map<List<String>, List<SiblingRef>> siblingsByKey = questionRepository.findNonCanceledRefsInBatch(batchId)
-            .stream()
-            .collect(Collectors.groupingBy(
-                ref -> List.of(ref.groupKey(), ref.factType())));
-        Map<String, List<UUID>> merchantTargets = new HashMap<>();
-        for (AnswerToRecord item : items) {
-            if (item.groupKey().startsWith(MERCHANT_SCOPE)) {
-                String merchant = item.groupKey().substring(MERCHANT_SCOPE.length());
-                merchantTargets.computeIfAbsent(
-                    merchant, name -> transactionRepository.findJudgedTargetIdsByMerchant(batchId, name));
-            }
-        }
+        Map<List<String>, List<SiblingRef>> siblingsByKey = nonCanceledSiblingsByKey(batchId);
+        Map<String, List<UUID>> merchantTargets = merchantTargetsByName(
+            batchId, items.stream().map(AnswerToRecord::groupKey).toList());
         List<UUID> factIds = userFactService.saveAll(userId, batchId, items.stream()
             .map(item -> new UserFactPersistenceService.FactToSave(
                 new UserFact(item.groupKey(), item.factType(), Map.of("value", item.value())),
@@ -286,10 +366,7 @@ public class QuestionAnswerService {
                 factIdByQuestionId.put(sibling.questionId(), factId);
                 targets.add(sibling.transactionId());
             }
-            if (item.groupKey().startsWith(MERCHANT_SCOPE)) {
-                targets.addAll(merchantTargets.getOrDefault(
-                    item.groupKey().substring(MERCHANT_SCOPE.length()), List.of()));
-            }
+            addMerchantTargets(targets, item.groupKey(), merchantTargets);
             int version = siblings.stream().mapToInt(SiblingRef::contextVersion).max().orElseThrow();
             answered.add(new Answered(factId, siblings.size(), targets, version));
         }
@@ -297,6 +374,34 @@ public class QuestionAnswerService {
         // 새 UserFact 와 ANSWERED 전환을 DB 에 반영하고 영속성 컨텍스트를 비워 재판정 쿼리가 밀리지 않게 한다.
         questionRepository.flushAndClear();
         return answered;
+    }
+
+    private Map<List<String>, List<SiblingRef>> nonCanceledSiblingsByKey(UUID batchId) {
+        return questionRepository.findNonCanceledRefsInBatch(batchId)
+            .stream()
+            .collect(Collectors.groupingBy(
+                ref -> List.of(ref.groupKey(), ref.factType())));
+    }
+
+    private Map<String, List<UUID>> merchantTargetsByName(UUID batchId, List<String> groupKeys) {
+        Map<String, List<UUID>> merchantTargets = new HashMap<>();
+        for (String groupKey : groupKeys) {
+            if (groupKey.startsWith(MERCHANT_SCOPE)) {
+                String merchant = groupKey.substring(MERCHANT_SCOPE.length());
+                merchantTargets.computeIfAbsent(
+                    merchant, name -> transactionRepository.findJudgedTargetIdsByMerchant(batchId, name));
+            }
+        }
+        return merchantTargets;
+    }
+
+    private static void addMerchantTargets(
+        Set<UUID> targets, String groupKey, Map<String, List<UUID>> merchantTargets
+    ) {
+        if (groupKey.startsWith(MERCHANT_SCOPE)) {
+            targets.addAll(merchantTargets.getOrDefault(
+                groupKey.substring(MERCHANT_SCOPE.length()), List.of()));
+        }
     }
 
     /**
@@ -361,6 +466,37 @@ public class QuestionAnswerService {
             throw new ApiException(HttpStatus.NOT_FOUND, "QUESTION_NOT_FOUND", "질문을 찾을 수 없습니다.");
         }
         return requested;
+    }
+
+    private Map<UUID, AnswerTargetRef> findAnswerTargetRefMap(List<UUID> allIds, UUID userId) {
+        Map<UUID, AnswerTargetRef> found = questionRepository.findAnswerTargetRefs(allIds, userId).stream()
+            .collect(Collectors.toMap(AnswerTargetRef::questionId, ref -> ref));
+        if (found.size() != new HashSet<>(allIds).size()) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "QUESTION_NOT_FOUND", "질문을 찾을 수 없습니다.");
+        }
+        return found;
+    }
+
+    private static void validateAnswerableRefs(List<AnswerTargetRef> requested, String value) {
+        validateOneGroupRefs(requested);
+        if (requested.stream().anyMatch(AnswerTargetRef::isCanceled)) {
+            throw new ApiException(HttpStatus.CONFLICT, "QUESTION_NOT_ANSWERABLE", "취소된 질문에는 답할 수 없습니다.");
+        }
+        if (requested.stream().anyMatch(target -> !target.accepts(value))) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_ANSWER_VALUE", "선택지에 없는 값입니다.");
+        }
+    }
+
+    private static void validateOneGroupRefs(List<AnswerTargetRef> requested) {
+        AnswerTargetRef first = requested.getFirst();
+        if (requested.stream().anyMatch(target -> !target.batchId().equals(first.batchId()))) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "QUESTIONS_FROM_DIFFERENT_BATCHES",
+                "서로 다른 업로드의 질문을 함께 답할 수 없습니다.");
+        }
+        if (requested.stream().anyMatch(target ->
+            !target.groupKey().equals(first.groupKey()) || !target.factType().equals(first.factType()))) {
+            throw new ApiException(HttpStatus.CONFLICT, "QUESTION_GROUP_MISMATCH", "서로 다른 질문을 함께 답할 수 없습니다.");
+        }
     }
 
     /** 요청한 질문이 한 그룹(같은 Batch·groupKey·factType)이고, 답할 수 있고, 값을 받는지 본다. */

@@ -84,6 +84,7 @@ class ApiContractIntegrationTest {
         "POST /api/v1/questions/bulk-answer",
         "POST /api/v1/question-responses",
         "POST /api/v1/question-responses/withdraw",
+        "POST /api/v1/question-responses/withdraw/batch",
         "POST /api/v1/question-responses/batch",
         "GET /api/v1/handoff-notes",
         "POST /api/v1/handoff-notes",

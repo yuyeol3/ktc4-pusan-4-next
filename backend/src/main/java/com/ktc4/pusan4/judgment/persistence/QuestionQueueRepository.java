@@ -55,7 +55,7 @@ interface QuestionQueueRepository
     // 같은 Batch 의 취소되지 않은 질문의 최소 정보만 읽는다. 일괄·묶음 응답이 엔티티 전체를 올리고 dirty check 하지 않게 한다.
     @Query("""
         select new com.ktc4.pusan4.judgment.persistence.QuestionQueueRepository$SiblingRef(
-            question.id, question.groupKey, question.factType, transaction.id, judgment.userContextVersion)
+            question.id, question.groupKey, question.factType, question.status, transaction.id, judgment.userContextVersion)
         from QuestionQueueEntity question, JudgmentEntity judgment, TransactionRecordEntity transaction
         where question.judgmentId = judgment.id
           and judgment.transactionId = transaction.id
@@ -64,8 +64,10 @@ interface QuestionQueueRepository
         """)
     List<SiblingRef> findNonCanceledRefsInBatch(@Param("batchId") UUID batchId);
 
-    /** 일괄·묶음 응답에서 형제 질문과 재판정 대상을 묶는 데 쓰는 최소 투영. */
-    record SiblingRef(UUID questionId, String groupKey, String factType, UUID transactionId, int contextVersion) {
+    /** 일괄·묶음 응답과 묶음 답 취소에서 형제 질문과 재판정 대상을 묶는 데 쓰는 최소 투영. */
+    record SiblingRef(
+        UUID questionId, String groupKey, String factType, String status, UUID transactionId, int contextVersion
+    ) {
     }
 
     /** 답할 질문과, 그 질문이 생긴 판정의 거래·batch·Context 버전. */

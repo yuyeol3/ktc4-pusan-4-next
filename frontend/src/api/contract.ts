@@ -41,6 +41,7 @@ import type {
   UnresolvedPage,
   QuestionResponseRequest,
   QuestionWithdrawRequest,
+  BatchWithdrawRequest,
   QuestionWithdrawResult,
   QuestionResponseResult,
   QuestionStatus,
@@ -242,6 +243,8 @@ export interface Api {
     respondBatch(body: BatchAnswerRequest): Promise<BatchAnswerResult>;
     /** 한 답을 거둔다. 같은 그룹의 질문이 다시 대기가 되고 그 거래를 다시 판정한다 */
     withdraw(body: QuestionWithdrawRequest): Promise<QuestionWithdrawResult>;
+    /** 여러 질문 그룹의 답을 한 트랜잭션에 거두고 영향받는 거래를 한 번씩만 재판정한다 */
+    withdrawBatch(body: BatchWithdrawRequest): Promise<QuestionWithdrawResult>;
     /** 남은 꼬리 질문을 factType 단위로 한 번에 닫는다 */
     bulkAnswer(body: BulkAnswerRequest): Promise<BulkAnswerResult>;
     /** 다른 업로드에서 같은 질문에 한 답 (명세 3.1, api.md GET /questions/suggestions) */

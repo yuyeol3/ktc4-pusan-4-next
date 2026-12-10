@@ -431,6 +431,7 @@ export const httpApi: Api = {
     respond: (body) => post('/question-responses', body),
     respondBatch: (body) => post('/question-responses/batch', body),
     withdraw: (body) => post('/question-responses/withdraw', body),
+    withdrawBatch: (body) => post('/question-responses/withdraw/batch', body),
     bulkAnswer: (body) => post('/questions/bulk-answer', body),
     suggestions: (batchId) => get('/questions/suggestions', { batchId }),
     memorySuggestions: (batchId) => get('/questions/memory-suggestions', { batchId })

@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-interface UserFactRepository extends Repository<UserFactEntity, UUID> {
+interface UserFactRepository extends Repository<UserFactEntity, UUID>, UserFactRepositoryCustom {
 
     UserFactEntity save(UserFactEntity fact);
 

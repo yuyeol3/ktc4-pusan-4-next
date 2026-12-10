@@ -554,6 +554,10 @@ export interface QuestionWithdrawRequest {
   questionIds: string[];
 }
 
+export interface BatchWithdrawRequest {
+  items: QuestionWithdrawRequest[];
+}
+
 export interface QuestionWithdrawResult {
   /** 대기로 돌린 질문 수. 이미 대기였으면 0 이다 */
   withdrawnCount: number;

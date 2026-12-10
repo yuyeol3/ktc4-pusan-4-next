@@ -1,5 +1,8 @@
 package com.ktc4.pusan4.judgment.persistence;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ktc4.pusan4.judgment.domain.QuestionStatus;
 import com.ktc4.pusan4.judgment.persistence.QuestionQueueRepository.QuestionRow;
 import com.querydsl.core.types.Predicate;
@@ -12,10 +15,13 @@ import jakarta.persistence.Query;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.support.PageableExecutionUtils;
+import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.sql.Array;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -30,13 +36,25 @@ class QuestionQueueRepositoryCustomImpl implements QuestionQueueRepositoryCustom
     private static final QTransactionRecordEntity PENDING_TRANSACTION = new QTransactionRecordEntity("pendingTransaction");
 
     private static final int UPDATE_CHUNK_SIZE = 1_000;
+    private static final int INSERT_BATCH_SIZE = 500;
+    private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
+    };
 
     private final JPAQueryFactory queryFactory;
     private final EntityManager entityManager;
+    private final JdbcTemplate jdbcTemplate;
+    private final ObjectMapper objectMapper;
 
-    QuestionQueueRepositoryCustomImpl(JPAQueryFactory queryFactory, EntityManager entityManager) {
+    QuestionQueueRepositoryCustomImpl(
+        JPAQueryFactory queryFactory,
+        EntityManager entityManager,
+        JdbcTemplate jdbcTemplate,
+        ObjectMapper objectMapper
+    ) {
         this.queryFactory = queryFactory;
         this.entityManager = entityManager;
+        this.jdbcTemplate = jdbcTemplate;
+        this.objectMapper = objectMapper;
     }
 
     @Override
@@ -136,6 +154,94 @@ class QuestionQueueRepositoryCustomImpl implements QuestionQueueRepositoryCustom
                 update.setParameter(position++, entry.getValue());
             }
             update.executeUpdate();
+        }
+    }
+
+    @Override
+    public void insertPendingAll(List<NewQuestionRow> rows) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        Map<List<String>, String> optionsCache = new HashMap<>();
+        jdbcTemplate.batchUpdate("""
+            insert into question_queue
+                (id, judgment_id, reason_code, question_text, group_key, fact_type, options, status)
+            values (?, ?, ?, ?, ?, ?, cast(? as jsonb), 'PENDING')
+            """, rows, INSERT_BATCH_SIZE, (ps, row) -> {
+            String optionsJson = optionsCache.computeIfAbsent(row.options(), this::toJson);
+            ps.setObject(1, row.id());
+            ps.setObject(2, row.judgmentId());
+            ps.setString(3, row.reasonCode());
+            ps.setString(4, row.questionText());
+            ps.setString(5, row.groupKey());
+            ps.setString(6, row.factType());
+            ps.setString(7, optionsJson);
+        });
+    }
+
+    @Override
+    public List<AnswerTargetRef> findAnswerTargetRefs(Collection<UUID> questionIds, UUID userId) {
+        if (questionIds.isEmpty()) {
+            return List.of();
+        }
+        Map<String, List<String>> optionsCache = new HashMap<>();
+        return jdbcTemplate.query("""
+            select q.id, t.batch_id, q.group_key, q.fact_type, q.status, q.options::text
+            from question_queue q
+            join judgment j on j.id = q.judgment_id
+            join transaction t on t.id = j.transaction_id
+            where q.id = any(?)
+              and t.user_id = ?
+            """, ps -> {
+            Array ids = ps.getConnection().createArrayOf("uuid", questionIds.toArray(UUID[]::new));
+            ps.setArray(1, ids);
+            ps.setObject(2, userId);
+        }, (rs, rowNum) -> {
+            String optionsJson = rs.getString(6);
+            List<String> options = optionsCache.computeIfAbsent(optionsJson, this::parseOptions);
+            return new AnswerTargetRef(
+                rs.getObject(1, UUID.class),
+                rs.getObject(2, UUID.class),
+                rs.getString(3),
+                rs.getString(4),
+                rs.getString(5),
+                options
+            );
+        });
+    }
+
+    @Override
+    public void withdrawAnswers(Collection<UUID> questionIds) {
+        if (questionIds.isEmpty()) {
+            return;
+        }
+        entityManager.flush();
+        jdbcTemplate.update("""
+            update question_queue
+            set answered_fact_id = null,
+                answered_at = null,
+                status = 'PENDING'
+            where id = any(?)
+              and status = 'ANSWERED'
+            """, ps -> {
+            Array ids = ps.getConnection().createArrayOf("uuid", questionIds.toArray(UUID[]::new));
+            ps.setArray(1, ids);
+        });
+    }
+
+    private String toJson(List<String> options) {
+        try {
+            return objectMapper.writeValueAsString(options);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Failed to serialize question options", e);
+        }
+    }
+
+    private List<String> parseOptions(String json) {
+        try {
+            return objectMapper.readValue(json, STRING_LIST);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Failed to deserialize question options", e);
         }
     }
 
