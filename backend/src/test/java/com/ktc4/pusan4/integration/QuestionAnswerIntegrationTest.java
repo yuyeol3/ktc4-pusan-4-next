@@ -670,6 +670,37 @@ class QuestionAnswerIntegrationTest {
     }
 
     @Test
+    void scoped_bulk_answer_answers_only_the_groups_inside_the_range_and_summary_counts_the_same() throws Exception {
+        // given: 평일 김밥천국 하나와 주말 김밥천국 둘(소명 대기)
+        UUID weekday = insertTransaction("음식점", "김밥천국");
+        UUID saturday = insertTransaction("음식점", "김밥천국", 6_500L, "2025-10-11");
+        UUID sunday = insertTransaction("음식점", "김밥천국", 7_000L, "2025-10-12");
+        List.of(weekday, saturday, sunday).forEach(this::judge);
+
+        // when / then: 집계도 같은 범위로 센다
+        mockMvc.perform(get("/api/v1/questions/summary").param("batchId", batchId.toString()).param("days", "WEEKEND"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.items[0].questionCount").value(2))
+            .andExpect(jsonPath("$.items.length()").value(1));
+        mockMvc.perform(get("/api/v1/questions/summary").param("batchId", batchId.toString())
+                .param("from", "2025-10-12").param("minAmount", "7000"))
+            .andExpect(jsonPath("$.items[0].questionCount").value(1));
+
+        // when: 「주말 김밥천국은 개인」
+        mockMvc.perform(post("/api/v1/questions/bulk-answer").contentType(MediaType.APPLICATION_JSON).content("""
+                {"batchId": "%s", "factType": "용도", "answer": {"value": "개인"},
+                 "merchants": ["김밥천국"], "source": "ASSISTANT", "scope": {"days": "WEEKEND"}}
+                """.formatted(batchId)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.answeredCount").value(2))
+            .andExpect(jsonPath("$.skippedCount").value(1));
+
+        // then: 말하지 않은 평일 건은 그대로 남는다
+        assertThat(latestVerdict(weekday)).isEqualTo("NEEDS_REVIEW");
+        assertThat(List.of(saturday, sunday)).allSatisfy(id -> assertThat(latestVerdict(id)).isEqualTo("UNAVAILABLE"));
+    }
+
+    @Test
     void transaction_stats_count_the_whole_filter_and_rank_merchants_and_amounts() throws Exception {
         // given: 평일 스타벅스 둘(확인 필요), 주말 김밥천국 하나(불가), 이디야 하나
         UUID firstStarbucks = insertTransaction("카페", "스타벅스", 4_500L);

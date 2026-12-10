@@ -8,7 +8,7 @@ import java.util.UUID;
 
 public record BulkAnswerResponse(
     @Schema(description = "ANSWERED 로 전환된 질문 수") int answeredCount,
-    @Schema(description = "요청 당시 해당 Batch 의 PENDING 중 factType 이 달라 건너뛴 수") int skippedCount,
+    @Schema(description = "요청 당시 해당 Batch 의 PENDING 중 factType 이 다르거나 merchants·scope 밖이라 건너뛴 수") int skippedCount,
     @Schema(description = "요청 당시 해당 Batch 의 PENDING 중 factType 은 같지만 소명 대기 거래의 Question 이라 건너뛴 수")
     int excludedCount,
     @Schema(description = "생성된 UserFact ID. scopeKey 가 다르면 여러 개") List<UUID> factIds,

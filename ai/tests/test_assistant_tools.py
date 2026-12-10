@@ -210,7 +210,7 @@ def test_일괄_답은_남은_그룹이_많아도_만들고_개인이면_소명_
     out = t.propose_bulk_answer("용도", "개인", "전부 개인이야")
 
     assert "presumed_left" not in out
-    assert out["card"] == "남은 '용도' 질문 4건 59,100원 답변: '개인 용도'"
+    assert out["card"] == "남은 '용도' 질문 4건 59,100원(주말 2건 포함) 답변: '개인 용도'"
 
 
 def test_일괄_답이_불가를_푸는_답이면_소명_대기는_빼고_남은_수를_알린다():
@@ -388,8 +388,52 @@ def test_개인처럼_불가를_확정하는_답은_소명_대기도_카드에_�
 
     assert "presumed_left" not in out
     [card] = t.proposals
+    # 범위 없이 담으면 그중 주말이 몇 건인지 카드에 보인다. 「주말」만 말했는데 평일까지 덮었으면 사용자가 알아챈다
+    assert card["items"] == [{"label": "스타벅스 3건 29,100원(주말 2건 포함)", "value": "개인", "source": "ASSISTANT",
+                              "factType": "용도", "merchant": "스타벅스"}]
+
+
+def test_사용자가_좁혀_말한_범위만_카드에_담고_서버에도_그_범위를_넘긴다():
+    t = turn(user="스타벅스 주말 결제는 개인이고 평일 스타벅스는 거래처 미팅이야")
+
+    out = t.run("propose_answers", {"answers": [
+        {**answer("스타벅스", "용도", "개인", "스타벅스 주말 결제는 개인"), "days": "주말"},
+        {**answer("스타벅스", "용도", "업무미팅", "평일 스타벅스는 거래처 미팅"), "days": "평일"}]})
+
+    assert out["status"] == "proposed" and "presumed_left" not in out
+    [card] = t.proposals
     assert card["items"] == [
-        {"label": "스타벅스 3건 29,100원", "value": "개인", "source": "ASSISTANT", "factType": "용도", "merchant": "스타벅스"}]
+        {"label": "스타벅스 주말 2건 19,300원", "value": "개인", "source": "ASSISTANT", "factType": "용도",
+         "merchant": "스타벅스", "scope": {"days": "WEEKEND"}},
+        {"label": "스타벅스 평일 1건 9,800원", "value": "업무미팅", "source": "ASSISTANT", "factType": "용도",
+         "merchant": "스타벅스", "scope": {"days": "WEEKDAY"}},
+    ]
+
+
+@pytest.mark.parametrize("scope", [{"days": "토요일"}, {"date_from": "3월 1일"}, {"min_amount": -1}])
+def test_범위_값이_틀리면_거절한다(scope):
+    t = turn(user="스타벅스는 개인")
+    out = t.run("propose_answers", {"answers": [{**answer("스타벅스", "용도", "개인", "스타벅스는 개인"), **scope}]})
+    assert out["error"] == "INVALID_SCOPE"
+
+
+def test_범위에_남은_질문이_없으면_담지_않는다():
+    t = turn(user="스타벅스 만 원 넘는 건 개인")
+    out = t.run("propose_answers", {"answers": [{**answer("스타벅스", "용도", "개인", "스타벅스 만 원 넘는 건 개인"),
+                                                 "min_amount": 20_000}]})
+    assert out["error"] == "NOTHING_TO_ANSWER"
+
+
+def test_일괄_답도_범위를_넘기고_주말_건수를_보여_준다():
+    t = turn(user="남은 용도 질문은 전부 개인이야")
+
+    t.propose_bulk_answer("용도", "개인", "전부 개인이야")
+    assert t.proposals[0]["card"] == "남은 '용도' 질문 4건 59,100원(주말 2건 포함) 답변: '개인 용도'"
+
+    t = turn(user="주말 결제 용도 질문은 전부 개인이야")
+    t.propose_bulk_answer("용도", "개인", "전부 개인이야", days="주말")
+    assert t.proposals[0]["scope"] == {"days": "WEEKEND"}
+    assert t.proposals[0]["card"] == "남은 주말 '용도' 질문 2건 19,300원 답변: '개인 용도'"
 
 
 def test_소명_대기_한_건도_개인이면_가맹점_이름만으로_답한다():

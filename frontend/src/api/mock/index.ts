@@ -1627,7 +1627,7 @@ const mockGroups: Api = {
     suggestions: (batchId) => delay({ items: suggestionsIn(batchId) }),
     // 목업에는 모델이 없어 기억으로 채울 답을 만들지 않는다
     memorySuggestions: () => delay([]),
-    bulkAnswer: ({ batchId, factType, answer, merchants, source }) => {
+    bulkAnswer: ({ batchId, factType, answer, merchants, source, scope }) => {
       if ((merchants !== undefined) !== (source === 'ASSISTANT') || (source !== undefined && source !== 'ASSISTANT'))
       return Promise.reject(new ApiRequestError(400, 'VALIDATION_ERROR', '요청 값이 올바르지 않습니다.'));
       // 이 배치의 PENDING 중 factType 이 같은 질문만 한 번에 닫는다. 새 Run 은 만들지 않는다 (3.11)
@@ -1639,8 +1639,17 @@ const mockGroups: Api = {
       // 소명 대기(불가인데 질문이 남음)는 일괄 응답 대상에서 뺀다. 휴일 카드도 같은 「용도」를 써서
       // 한 번에 답하면 주말 불가 추정이 전부 풀린다 (rule-card-fields.md)
       const presumed = (g: LiveGroup) => g.pairs.some((p) => isPresumed(p.transaction.id));
+      // 범위가 있으면 거래가 모두 범위 안인 그룹만 답한다 (api.md 3.11 scope)
+      const inScope = (g: LiveGroup) => g.pairs.every(({ transaction: t }) => {
+        const weekend = [0, 6].includes(new Date(`${t.approvedAt}T00:00:00`).getDay());
+        return (!scope?.days || weekend === (scope.days === 'WEEKEND')) &&
+          (!scope?.from || t.approvedAt >= scope.from) && (!scope?.to || t.approvedAt <= scope.to) &&
+          (scope?.minAmount === undefined || t.amount >= scope.minAmount) &&
+          (scope?.maxAmount === undefined || t.amount <= scope.maxAmount);
+      });
       const sameType = pending.filter(
-        (g) => g.seed.factType === factType && (!merchants || merchants.includes(g.pairs[0].transaction.merchantNorm))
+        (g) => g.seed.factType === factType && (!merchants || merchants.includes(g.pairs[0].transaction.merchantNorm)) &&
+        inScope(g)
       );
       const targets = sameType.filter((g) => !presumed(g));
       const excluded = sameType.filter(presumed);

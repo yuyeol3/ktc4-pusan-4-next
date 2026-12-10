@@ -78,6 +78,21 @@ describe('applyProposal', () => {
     expect(result).toBe('질문 5개에 답하고 거래 5건을 다시 판정했습니다.');
   });
 
+  it('범위를 담은 조건 항목은 범위째 보내고, 범위가 다르면 같은 답이어도 따로 보낸다', async () => {
+    const { api, typed } = fakeApi();
+    api.questions.bulkAnswer.mockResolvedValue({ answeredCount: 1, rejudgedTransactionCount: 1 });
+    const scoped: AssistantProposal = { ...card, kind: 'answers', batchId: 'b1', items: [
+      { label: '김밥천국 주말 2건', value: '개인', source: 'ASSISTANT', factType: '용도', merchant: '김밥천국', scope: { days: 'WEEKEND' } },
+      { label: '스타벅스 2건', value: '개인', source: 'ASSISTANT', factType: '용도', merchant: '스타벅스' }] };
+
+    await applyProposal(typed, scoped, navigate, 'key-1');
+
+    expect(api.questions.bulkAnswer.mock.calls.map(([body]) => body)).toEqual([
+      { batchId: 'b1', factType: '용도', answer: { value: '개인' }, merchants: ['김밥천국'], source: 'ASSISTANT', scope: { days: 'WEEKEND' } },
+      { batchId: 'b1', factType: '용도', answer: { value: '개인' }, merchants: ['스타벅스'], source: 'ASSISTANT' }
+    ]);
+  });
+
   it('묶음 카드는 일부 묶음이 실패해도 나머지를 답하고 못 한 수를 알린다. 전부 실패하면 실패다', async () => {
     const { api, typed } = fakeApi();
     const conflict = new Error('409');

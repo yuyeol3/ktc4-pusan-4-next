@@ -581,6 +581,17 @@ export interface BulkAnswerRequest {
   /** 있으면 이 가맹점(merchantNorm)의 그룹만 답한다. source: 'ASSISTANT' 와 함께 쓴다 (api.md 3.11) */
   merchants?: string[];
   source?: AnswerSource;
+  /** 있으면 거래가 모두 이 범위 안인 그룹만 답한다 (api.md 3.11 scope) */
+  scope?: AnswerScope;
+}
+
+/** 일괄 답의 요일·기간·금액 범위. 비운 조건은 보지 않는다 (api.md 3.11) */
+export interface AnswerScope {
+  days?: 'WEEKEND' | 'WEEKDAY';
+  from?: string;
+  to?: string;
+  minAmount?: number;
+  maxAmount?: number;
 }
 
 export interface BulkAnswerResult {
@@ -662,16 +673,16 @@ export type AnswerItem = {
   source: AnswerSource;
 } & (
   /** 가맹점 조건. 적용할 때 서버가 그 가맹점의 남은 그룹을 한 번에 답한다 (api.md 3.11 merchants) */
-  | { factType: string; merchant: string; groups?: never }
+  | { factType: string; merchant: string; scope?: AnswerScope; groups?: never }
   /** 단건 제안 카드를 합쳐 놓은 그룹 id 목록 */
-  | { groups: string[][]; factType?: never; merchant?: never }
+  | { groups: string[][]; factType?: never; merchant?: never; scope?: never }
 );
 
 export type AssistantProposal = {card: string;} & (
 {kind: 'answer';questionIds: string[];value: string;source: AnswerSource;} |
 // 한 답의 질문 답을 모은 카드. 조건 항목은 bulk-answer(merchants), 그룹 항목은 question-responses/batch 로 보낸다
 {kind: 'answers';batchId?: string | null;items: AnswerItem[];} |
-{kind: 'bulk_answer';batchId: string;factType: string;value: string;} |
+{kind: 'bulk_answer';batchId: string;factType: string;value: string;scope?: AnswerScope;} |
 {kind: 'classification';reviewIds: string[];merchantCategory: string;} |
 {kind: 'override';judgmentId: string;toVerdict: Verdict;reason: string;} |
 {kind: 'navigation';route: string;} |

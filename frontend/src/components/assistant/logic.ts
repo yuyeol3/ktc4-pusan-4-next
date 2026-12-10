@@ -2,6 +2,7 @@ import { ApiRequestError } from '../../api';
 import type { Api } from '../../api';
 import type {
   AnswerItem,
+  AnswerScope,
   AssistantMessage,
   AssistantProposal,
   NextStep,
@@ -120,7 +121,8 @@ idempotencyKey: string)
         const result = await api.questions.bulkAnswer({
           batchId: proposal.batchId,
           factType: proposal.factType,
-          answer: { value: proposal.value }
+          answer: { value: proposal.value },
+          scope: proposal.scope
         });
         return `질문 ${formatNumber(result.answeredCount)}건에 답했습니다.`;
       }
@@ -157,7 +159,7 @@ const MERCHANTS_PER_CALL = 100;
  * 전부 실패해야 실패로 본다
  */
 async function applyAnswers(api: Api, batchId: string | null, items: AnswerItem[]): Promise<string> {
-  const byCondition = new Map<string, { factType: string; value: string; merchants: string[] }>();
+  const byCondition = new Map<string, { factType: string; value: string; scope?: AnswerScope; merchants: string[] }>();
   const byGroups: QuestionResponseRequest[] = [];
   for (const item of items) {
     if (item.groups) {
@@ -165,19 +167,20 @@ async function applyAnswers(api: Api, batchId: string | null, items: AnswerItem[
         byGroups.push({ questionIds, answer: { value: item.value }, source: item.source });
       }
     } else {
-      const key = `${item.factType}\0${item.value}`;
-      const slot = byCondition.get(key) ?? { factType: item.factType, value: item.value, merchants: [] };
+      // 범위가 다르면 같은 답이어도 따로 보낸다(「주말 스타벅스는 개인」과 「스타벅스는 개인」)
+      const key = `${item.factType}\0${item.value}\0${JSON.stringify(item.scope ?? {})}`;
+      const slot = byCondition.get(key) ?? { factType: item.factType, value: item.value, scope: item.scope, merchants: [] };
       slot.merchants.push(item.merchant);
       byCondition.set(key, slot);
     }
   }
   const tasks: (() => Promise<{ answeredCount: number; rejudgedTransactionCount: number }>)[] = [];
   if (batchId) {
-    for (const { factType, value, merchants } of byCondition.values()) {
+    for (const { factType, value, scope, merchants } of byCondition.values()) {
       for (let i = 0; i < merchants.length; i += MERCHANTS_PER_CALL) {
         const chunk = merchants.slice(i, i + MERCHANTS_PER_CALL);
         tasks.push(() =>
-          api.questions.bulkAnswer({ batchId, factType, answer: { value }, merchants: chunk, source: 'ASSISTANT' })
+          api.questions.bulkAnswer({ batchId, factType, answer: { value }, merchants: chunk, source: 'ASSISTANT', scope })
         );
       }
     }

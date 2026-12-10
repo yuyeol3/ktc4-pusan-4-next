@@ -273,7 +273,7 @@ class ApiResponseContractTest {
         given(questionAnswerService.answerAll(any(), any()))
             .willReturn(new BatchAnswerResult(1, List.of(UUID.fromString(ID)), 1));
         given(questionQueryService.findPending(any(), any())).willReturn(List.of(question));
-        given(questionAnswerService.bulkAnswer(any(), any(), any(), any(), any()))
+        given(questionAnswerService.bulkAnswer(any(), any(), any(), any(), any(), any()))
             .willReturn(new BulkAnswerResult(1, 0, 0, List.of(UUID.fromString(ID)), 1, new PendingTotal(0, 0L)));
 
         given(statuteService.get(anyLong())).willReturn(new StatuteVersion(1523, "소득세법시행령-67-4",

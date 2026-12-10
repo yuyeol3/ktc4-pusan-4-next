@@ -2610,7 +2610,7 @@ merchant_norm
 
 이 Batch의 `PENDING` 질문을 질문 코드(`code`), 가맹점(`merchantNorm`), 소명 대기 여부(`awaiting`)별로 센다. 비서가 질문이 많아도 페이지를 넘기지 않고 묶어서 묻는 데 쓴다. 남의 Batch이면 빈 목록을 돌려준다.
 
-쿼리: `batchId`(UUID, 필수)
+쿼리: `batchId`(UUID, 필수), `days`·`from`·`to`·`minAmount`·`maxAmount`(선택). 범위를 주면 일괄 응답의 `scope`(3.11)와 같이 거래가 모두 범위 안인 그룹만 센다. 비서 카드의 건수가 적용 결과와 같게 하려는 것이다.
 
 응답 `200`:
 
@@ -2922,8 +2922,14 @@ UserFact는 고치지 않는다. 최신 version이 취소이면 그 (Batch, `sco
 | answer.value | string | Y | 대상 Question의 `options`에 포함되는 값 |
 | merchants | string[] | N | 1개부터 100개까지의 `merchantNorm`. 있으면 이 가맹점의 그룹만 답한다. `source = "ASSISTANT"`와 함께 쓴다 |
 | source | enum | N | 없으면 `BULK`. 가맹점을 집은 비서 카드만 `ASSISTANT`를 쓴다 |
+| scope | object | N | 요일·기간·금액 범위. 있으면 거래가 모두 이 범위 안인 그룹만 답한다 |
+| scope.days | enum | N | `WEEKEND`(토·일) 또는 `WEEKDAY` |
+| scope.from · scope.to | date | N | 승인일 범위(양 끝 포함) |
+| scope.minAmount · scope.maxAmount | integer | N | 거래 금액 범위(양 끝 포함, 0 이상) |
 
-`merchants`와 `source = "ASSISTANT"`는 함께 보내거나 함께 빼야 한다. `source`에 다른 값을 보내거나 하나만 보내면 `400 VALIDATION_ERROR`다. `merchants`를 보내면 그 밖의 그룹은 `skippedCount`로 센다.
+`scope`는 「주말 김밥천국은 개인」처럼 사용자가 좁혀 말한 답을 그 범위에만 넣으려는 것이다. 범위가 없던 때 비서 카드가 평일 건까지 덮었다(2026-12-10). 답은 그룹마다 하나라 범위에 걸친 그룹(가맹점 단위 그룹 등)은 답하지 않고 `skippedCount`로 센다. 비운 조건은 보지 않는다.
+
+`merchants`와 `source = "ASSISTANT"`는 함께 보내거나 함께 빼야 한다. `source`에 다른 값을 보내거나 하나만 보내면 `400 VALIDATION_ERROR`다. `merchants`·`scope`를 보내면 그 밖의 그룹은 `skippedCount`로 센다.
 
 대상은 다음을 모두 만족하는 Question이다.
 
