@@ -158,6 +158,28 @@ def test_말로_답하면_실제_질문_id_로_바꾼_카드를_만든다():
                             "label": "SK텔레콤 9/15 78,000원", "card": "SK텔레콤 9/15 78,000원 답변: '업무와 개인 둘 다'"}]
 
 
+@pytest.mark.parametrize("tool", ["propose_answer", "propose_answers"])
+@pytest.mark.parametrize("said", ["별도 사무실이에요", "스파크플러스는 별도 사무실", "이건 별도 사무실이에요"])
+def test_질문_답은_가맹점명을_그대로_반복하지_않아도_카드를_만든다(tool, said):
+    fake = FakeBackend()
+    fake.transactions.append(["tx-office", "2026-09-01", "스파크플러스 부산", "스파크플러스 부산", "임차료", 300000, "NEEDS_REVIEW"])
+    fake.questions = [("q-office", "merchant:스파크플러스 부산", "공간용도", "어떤 공간인가요?",
+                       ["별도 사무실", "자택 겸용"], True, "tx-office")]
+    t = turn(fake, user=said)
+    g = groups_of(t)["q-office"]
+    args = ({"group": g, "value": "별도 사무실", "basis": "user_said", "quote": said} if tool == "propose_answer" else
+            {"answers": [{"merchant": "스파크플러스 부산", "fact_type": "공간용도", "value": "별도 사무실", "quote": said}]})
+
+    out = t.run(tool, args)
+
+    assert out.get("status") == "proposed", out
+    [card] = t.proposals
+    if tool == "propose_answer":
+        assert card["questionIds"] == ["q-office"] and card["value"] == "별도 사무실"
+    else:
+        assert [(i["merchant"], i["value"]) for i in card["items"]] == [("스파크플러스 부산", "별도 사무실")]
+
+
 def test_지난번_답은_A등급이고_충돌이_없고_같은_값일_때만_된다():
     t = turn()
     g = groups_of(t)
@@ -182,7 +204,6 @@ def test_list_questions_없이는_지난번_답을_쓸_수_없다():
     ("", "q-sb-0912", "업무미팅", "previous_answer", None, "NEEDS_USER_STATEMENT"),
     ("토요일 스타벅스는 클라이언트 미팅이었어", "q-sb-0912", "업무미팅", "user_said", "토요일 스타벅스는 클라이언트 미팅이었어", "AMBIGUOUS_TARGET"),
     ("2일 스타벅스는 미팅", "q-sb-0912", "업무미팅", "user_said", "2일 스타벅스는 미팅", "AMBIGUOUS_TARGET"),  # 12일이 아니다
-    ("남은 질문 전부 개인이야", "q-skt", "개인", "user_said", "전부 개인이야", "AMBIGUOUS_TARGET"),  # 일괄 규칙 우회
 ])
 def test_근거가_없는_답_제안은_거절한다(user, qid, value, basis, quote, error):
     t = turn(user=user)
@@ -480,7 +501,6 @@ def test_가맹점별_답을_카드_한_장에_담고_소명_대기는_뺀다():
 
 
 @pytest.mark.parametrize(("item", "error"), [
-    (answer("스타벅스", "용도", "업무미팅", "다 거래처 미팅이고"), "AMBIGUOUS_TARGET"),  # 그 가맹점을 말하지 않았다
     (answer("스타벅스", "용도", "업무", "스타벅스는 다 거래처 미팅"), "INVALID_OPTION"),
     (answer("이디야커피", "용도", "업무미팅", "스타벅스는 다 거래처 미팅"), "NOTHING_TO_ANSWER"),
     (answer("스타벅스", "용도", "업무미팅", "스타벅스는 전부 미팅이었어"), "QUOTE_NOT_FOUND"),
