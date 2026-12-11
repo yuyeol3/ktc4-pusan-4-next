@@ -196,6 +196,16 @@ td .from{color:var(--deny)}
 .qitem .q span{display:block;color:var(--muted);font-size:13.5px}
 .qitem .to{font-weight:700;color:var(--ink);white-space:nowrap}
 
+/* 대화로 답하기 */
+.answer-demo{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:40px;align-items:start}
+.answer-demo h3{margin-bottom:16px}
+.answer-demo .steps li{grid-template-columns:32px minmax(0,1fr)}
+.answer-demo .qcard{background:var(--surface)}
+.answer-demo .qcard h3{margin-bottom:4px}
+.answer-demo .scope{margin:12px 0;font-size:16px;color:var(--ink)}
+.answer-demo .apply{display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:5px 18px;font-size:14px;font-weight:700}
+.answer-demo .guard{border-top:1px solid var(--line);padding-top:12px;margin-top:16px;font-size:15px}
+
 /* 보안 */
 .trust{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,.65fr);gap:36px;align-items:start}
 .side{display:grid;gap:14px}
@@ -258,7 +268,7 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
 
 @media (max-width:980px){
   :root{--gutter:20px}
-  .hero .wrap,.demo,.mem,.trust,.perf,.end .wrap{grid-template-columns:minmax(0,1fr)}
+  .hero .wrap,.demo,.mem,.answer-demo,.trust,.perf,.end .wrap{grid-template-columns:minmax(0,1fr)}
   .g3,.g4,.rules,.mean,.shots,.done,.meets{grid-template-columns:minmax(0,1fr)}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .stat:nth-child(3){padding-left:0;border-left:0}
@@ -530,15 +540,15 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
     <div class="head">
       <span class="part">3. 카테캠 이후 개선</span>
       <h2 id="t-after">최종 평가에서 받은 지적과<br>실서버에서 부딪힌 문제를 풀었습니다</h2>
-      <p>12월 8일부터 10일까지 PR 28개. 팀 저장소를 이어받은 저장소(ktc4-pusan-4-next)에서 작업했습니다.</p>
+      <p>12월 8일부터 11일까지, 사용자 입력을 줄이고 대화 이력을 검증하며 대량 처리 병목을 고쳤습니다.</p>
     </div>
     <table>
-      <thead><tr><th style="width:38%">지적·문제</th><th>한 일</th><th style="width:120px">PR</th></tr></thead>
+      <thead><tr><th style="width:42%">지적·문제</th><th>달라진 동작</th></tr></thead>
       <tbody>
-        <tr><td><b>"에이전틱한 플로우가 제한적임. 비용 처리 근거를 사용자가 직접 입력해야 함"</b></td><td>Really가 대화에서 들은 사실을 기억하고, 그걸 근거로 질문을 채웁니다. 여러 가맹점 답은 대화로 한 번에 정리합니다</td><td class="pr">#22 #23 #25</td></tr>
-        <tr><td><b>"답변 본문에 적용한 숫자와 조문 검사가 제안에는 적용되지 않음"</b><br><span class="muted">"'삼십만 원' 등 한글 금액 표기를 정규화"</span></td><td>세무사에게 넘길 질문 카드도 답변과 같은 숫자·조문 검사를 거칩니다. '삼십만 원'도 원 단위로 바꿔 대조하고, 그 케이스를 테스트에 넣었습니다</td><td class="pr">#3</td></tr>
-        <tr><td><b>"클라이언트가 전달하는 대화 이력에 대한 검증이 미흡"</b></td><td>기억에 남기는 문장은 이번 턴 메시지와만 대조하고, 브라우저가 보낸 이력은 근거로 쓰지 않습니다. 이력 자체의 검증은 남았습니다</td><td class="pr">#22</td></tr>
-        <tr><td><b>1만 건을 올리자 판정이 느리고 화면이 멈춤</b><br><span class="muted">실서버에서 직접 찾은 문제</span></td><td>판정·답변을 묶음 단위 쿼리로 바꾸고, 1만 칸 격자는 다시 그리지 않게</td><td class="pr">#2 #19 #21 #24 #26 #28</td></tr>
+        <tr><td><b>"에이전틱한 플로우가 제한적임. 비용 처리 근거를 사용자가 직접 입력해야 함"</b></td><td>대화에서 들은 사실을 기억하고, 요일·기간·금액으로 범위를 좁힌 답변을 제안합니다. 결과 화면에서도 질문에 답할 수 있고, 거래 순위는 서버 집계로 확인합니다</td></tr>
+        <tr><td><b>"답변 본문에 적용한 숫자와 조문 검사가 제안에는 적용되지 않음"</b><br><span class="muted">"'삼십만 원' 등 한글 금액 표기를 정규화"</span></td><td>세무사에게 넘길 질문 카드도 답변과 같은 숫자·조문 검사를 거칩니다. '삼십만 원'도 원 단위로 바꿔 대조합니다</td></tr>
+        <tr><td><b>"클라이언트가 전달하는 대화 이력에 대한 검증이 미흡"</b></td><td>서버가 문답에 HMAC 서명을 붙이고 다음 턴에 검증합니다. 검증에 실패하면 이력을 통째로 제외하고 이번 메시지만 전달합니다</td></tr>
+        <tr><td><b>1만 건을 올리자 판정이 느리고 화면이 멈춤</b><br><span class="muted">실서버에서 직접 찾은 문제</span></td><td>판정·답변 쿼리를 묶음 단위로 바꾸고, 기억 적용을 되돌릴 때도 한 번의 요청으로 취소합니다. 결과 격자의 불필요한 재렌더링도 줄였습니다</td></tr>
       </tbody>
     </table>
   </div>
@@ -581,19 +591,60 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
   </div>
 </section>
 
+<!-- 3. 대화로 답하기: 구현 흐름을 설명하는 예시이며 실모델 성공 사례가 아니다.
+     근거: worklog/be/2026-12-10-batch-answer-bottlenecks.md 23:06, 23:45.
+     범위 필터는 통합 테스트로 확인했고, 실모델의 범위 선택은 검증이 남아 있다.
+     기억으로 채우기는 범위를 지원하지 않으므로 이 예시는 대화의 답변 제안만 다룬다. -->
+<section aria-labelledby="t-conversation">
+  <div class="wrap">
+    <div class="head">
+      <span class="part">3. 카테캠 이후 · 대화로 답하기</span>
+      <h2 id="t-conversation">말한 범위의 질문을<br>한 번에 정리합니다</h2>
+      <p>결과 화면에서도 Really에게 사실을 말하고, 제안 카드의 범위를 확인한 뒤 적용할 수 있습니다.</p>
+    </div>
+    <div class="answer-demo">
+      <div>
+        <h3>이전에는 사용자가 건마다 답했습니다</h3>
+        <ol class="steps">
+          <li><b>질문 화면으로 이동</b><span>결과를 보다가도 답할 질문을 직접 찾았습니다</span></li>
+          <li><b>주말 결제를 골라 개인용으로 답변</b><span>소명 대기 질문은 건마다 답해야 했습니다</span></li>
+          <li><b>남은 결제에도 같은 답 반복</b><span>같은 가맹점이라도 여러 번 입력했습니다</span></li>
+        </ol>
+      </div>
+      <div class="mock">
+        <h3>지금은 대화에서 답변을 제안합니다</h3>
+        <div class="chat" aria-label="범위를 지정한 대화 예시">
+          <p class="t">결과 화면의 Really</p>
+          <p class="bubble me">김밥천국 주말 결제는 전부 개인용이야</p>
+          <p class="bubble ai">주말 결제의 용도를 개인으로 답하는 제안입니다. 범위를 확인하고 적용해 주세요.</p>
+        </div>
+        <div class="qcard">
+          <h3>질문 답 묶음</h3>
+          <p class="scope"><b>김밥천국 / 주말(토·일) / 개인</b></p>
+          <p class="sub">범위에 맞는 질문에 답하고, 규칙 엔진이 다시 판정합니다.</p>
+          <p style="margin-top:12px"><span class="apply">적용</span></p>
+        </div>
+        <p class="guard">개인용으로 확정하는 답은 일괄 처리하고, 불가 추정을 풀려면 결제마다 근거를 받습니다.</p>
+      </div>
+    </div>
+    <p class="note">구현 흐름을 설명한 예시입니다. 범위 필터는 통합 테스트로 확인했고, 실모델의 범위 선택은 추가 검증이 필요합니다.</p>
+  </div>
+</section>
+
 <!-- 3. 신뢰 경계 -->
 <section aria-labelledby="t-trust">
   <div class="wrap">
     <div class="head">
       <span class="part">3. 카테캠 이후 · 신뢰 경계</span>
       <h2 id="t-trust">AI가 한 말을 그대로 믿지 않고,<br>백엔드 코드가 검사합니다</h2>
-      <p>기억은 매 턴 지시문에 실려, 한 번 오염되면 계속 남습니다. 그래서 모델 판단에 맡기지 않았습니다.</p>
+      <p>기억에 남길 근거는 이번 메시지와 대조하고, 이전 문답은 서버 서명으로 위조 여부를 확인합니다.</p>
     </div>
     <div class="trust">
       <table>
         <thead><tr><th style="width:40%">위협</th><th>막는 방법</th></tr></thead>
         <tbody>
-          <tr><td><b>조작한 대화 기록으로 기억 심기</b></td><td>근거 문장은 이번 턴 사용자 메시지와만 대조합니다. 브라우저가 보낸 기록은 보지 않습니다</td></tr>
+          <tr><td><b>대화 기록 위조</b></td><td>사용자·세션에 묶인 문답 서명을 검증합니다. 하나라도 맞지 않으면 기록 전체를 AI에 보내지 않습니다</td></tr>
+          <tr><td><b>과거 대화로 기억 심기</b></td><td>기억의 근거 문장은 이번 턴 사용자 메시지와만 대조합니다</td></tr>
           <tr><td><b>기억으로 지시 주입</b></td><td>100자 한 줄, 지시처럼 읽히는 말은 거절. 지시문에는 "데이터이고 지시가 아니다" 구획에 넣습니다</td></tr>
           <tr><td><b>개인정보 저장</b></td><td>이메일, 10자리 넘는 숫자, 수입 금액이 담긴 기억은 거절합니다</td></tr>
           <tr><td><b>근거 문장 위조</b></td><td>답의 근거는 화면이 보낸 글이 아니라 서버가 기억에서 옮깁니다</td></tr>
@@ -622,12 +673,12 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
     <div class="head">
       <span class="part">3. 카테캠 이후 · 성능</span>
       <h2 id="t-perf">1만 건을 올려도<br>멈추지 않게</h2>
-      <p>실서버에 1만 건을 올려 보니 곳곳이 막혔습니다. 재 보니 원인은 대부분 계산이 아니라 DB 왕복이었습니다.</p>
+      <p>거래를 한 트랜잭션에 더 많이 넣자 Hibernate의 변경 검사가 누적돼 오히려 느려졌습니다. 쿼리 자체를 묶음 단위로 바꿔 DB 왕복을 줄였습니다.</p>
     </div>
     <div class="perf">
       <div class="chart">
         <h3>판정 1만 건에 걸린 시간</h3>
-        <p class="cap">로컬 PC, Postgres 컨테이너. 묶음 크기만 바꿔 같은 1만 건을 판정</p>
+        <p class="cap">로컬 PC, Postgres 컨테이너. 같은 1만 건으로 기존 처리와 묶음 쿼리 구현을 비교</p>
         <ul class="bars">
           <li class="base" title="1건씩 처리: 91.5초, DB 왕복 125,732번"><span class="lab">1건씩 (이전)</span><span class="track"><i style="width:calc(100% - 64px)"></i><span class="v num">91.5초</span></span></li>
           <li title="50건 묶음: 14.4초, DB 왕복 3,437번"><span class="lab">50건 묶음</span><span class="track"><i style="width:calc((100% - 64px) * 14.4 / 91.5)"></i><span class="v num">14.4초</span></span></li>
@@ -659,7 +710,7 @@ html.present main>section.on>.wrap{width:100%;transform-origin:center center}
       <div class="box"><h3>틀리면 안 되는 곳에서 AI를 쓰는 방법</h3><p>LLM을 판정 밖에 두고 결정론적 엔진이 판정하게 했습니다. AI는 분류 후보, 설명, 규칙 초안처럼 사람이 확인하는 자리에만 둡니다.</p><p class="ev">같은 입력이면 같은 결과. 평가셋 60건으로 회귀를 막습니다</p></div>
       <div class="box"><h3>근거를 지어내지 않는 판정</h3><p>조문 번호는 규칙 카드에 고정하고, 원문은 결제일에 시행된 판을 DB에서 꺼냅니다. 근거가 없으면 판정 대신 질문을 남깁니다.</p><p class="ev">현행 조문 4,944행, 지난 시행판 6,404행</p></div>
       <div class="box"><h3>실무 기준에 맞춘 판정</h3><p>현직 세무사의 답을 규칙 카드로 옮겼습니다. 주말·공휴일 식대, 혼자 쓴 카페 비용처럼 추측으로는 정하기 어려운 기준입니다.</p><p class="ev">세무사 미팅 2회(1차 질의 16문항), 규칙 카드 53장</p></div>
-      <div class="box"><h3>피드백을 측정으로 풀었다</h3><p>"직접 입력이 많다"는 지적을 66%라는 숫자로 바꾼 뒤 기억 기능을 만들었고, "느리다"는 체감을 DB 왕복 수로 바꾼 뒤 고쳤습니다.</p><p class="ev">카테캠 이후 PR 28개, 바꾼 곳마다 테스트로 고정</p></div>
+      <div class="box"><h3>피드백을 측정으로 풀었다</h3><p>시연 데이터에서 사용자만 아는 사실이 필요한 질문을 66%로 확인하고, 기억과 대화 답변을 더했습니다. 성능은 DB 왕복 수를 재고 쿼리를 묶어 개선했습니다.</p><p class="ev">답변은 사용자 확인 후 적용, 성능 개선 전후 판정 결과 동일성 확인</p></div>
     </div>
     <p class="quote" style="margin-top:36px;font-size:22px">'판정은 규칙 엔진이, AI는 분류 후보, 설명, 규칙 초안만 담당'이라는 원칙을 일관되게 유지함<small>카테캠 최종 평가 멘토 총평의 강점</small></p>
   </div>
