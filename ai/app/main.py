@@ -114,7 +114,7 @@ def memory_compile(req: CompileRequest):
         raise HTTPException(status_code=503, detail="MEMORY_COMPILE_UNAVAILABLE") from None
     finally:
         assistant_slots.release()
-    return {"rules": found, "tokens": tokens, "billable": billable}
+    return {"rules": found, "tokens": tokens, "billable": billable, "verified": True}
 
 
 class MerchantItem(BaseModel):

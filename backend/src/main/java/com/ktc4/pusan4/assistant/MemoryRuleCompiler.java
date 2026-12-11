@@ -55,6 +55,7 @@ class MemoryRuleCompiler {
         }
         List<QuestionSpec> specs = compilable.stream().map(RuleSet.CompilableQuestion::question).toList();
         try {
+            tokenBudget.check(userId);
             MemoryCompileReply reply = client.compileMemoryRules(new MemoryCompileRequest(
                 memories.stream().map(m -> new MemoryCompileRequest.Memory(m.id(), m.fact(), m.quote())).toList(),
                 compilable.stream().map(c -> new MemoryCompileRequest.QuestionKind(
@@ -66,6 +67,11 @@ class MemoryRuleCompiler {
             long billable = reply.billableTokens();
             if (billable > 0) {
                 tokenBudget.record(userId, billable);
+            }
+            // 배포 중 구버전 AI 가 응답하면 검증하지 않은 캐시를 다시 만들지 않는다.
+            if (!Boolean.TRUE.equals(reply.verified())) {
+                log.warn("기억 규칙 검증을 지원하지 않는 AI 응답 (다음 조회 시 재시도)");
+                return;
             }
             List<UserMemoryRule> valid = sanitize(reply.rules(), memories, specs);
             memoryService.saveCompiledRules(userId, memories, valid);

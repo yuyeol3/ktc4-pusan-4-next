@@ -20,6 +20,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -38,6 +39,35 @@ class MemoryRuleCompilerTest {
     ));
 
     @Test
+    void 검수_토큰_한도를_확인할_수_없으면_AI를_호출하지_않는다() {
+        UserMemoryService memoryService = mock(UserMemoryService.class);
+        AssistantTokenBudget tokenBudget = mock(AssistantTokenBudget.class);
+        AssistantClient client = mock(AssistantClient.class);
+        UserMemory mem = new UserMemory(UUID.randomUUID(), "카페는 혼자 작업", "카페는 보통 혼자 작업하러 가", NOW, NOW);
+        doThrow(AssistantErrors.unavailable()).when(tokenBudget).check(USER_ID);
+
+        new MemoryRuleCompiler(ruleSet, memoryService, tokenBudget, client).compile(USER_ID, List.of(mem));
+
+        verify(client, never()).compileMemoryRules(any());
+        verify(memoryService, never()).saveCompiledRules(any(), any(), any());
+    }
+
+    @Test
+    void 검증되지_않은_AI_응답은_규칙으로_저장하지_않는다() {
+        UserMemoryService memoryService = mock(UserMemoryService.class);
+        AssistantClient client = mock(AssistantClient.class);
+        UserMemory mem = new UserMemory(UUID.randomUUID(), "카페는 혼자 작업", "카페는 보통 혼자 작업하러 가", NOW, NOW);
+        when(client.compileMemoryRules(any())).thenReturn(new MemoryCompileReply(List.of(
+            new MemoryCompileReply.Rule(mem.id(), "CAFE_PURPOSE", "혼자작업", null)
+        ), 300L, false, null));
+
+        new MemoryRuleCompiler(ruleSet, memoryService, mock(AssistantTokenBudget.class), client)
+            .compile(USER_ID, List.of(mem));
+
+        verify(memoryService, never()).saveCompiledRules(any(), any(), any());
+    }
+
+    @Test
     void 소명_대기_카드는_컴파일_요청에서_빼고_무료_모델은_유료_한도에_세지_않는다() {
         UserMemoryService memoryService = mock(UserMemoryService.class);
         AssistantTokenBudget tokenBudget = mock(AssistantTokenBudget.class);
@@ -48,7 +78,7 @@ class MemoryRuleCompilerTest {
             new MemoryCompileReply.Rule(mem.id(), "CAFE_PURPOSE", "업무미팅", List.of(" 스타벅스 센텀점 ", "가")),
             new MemoryCompileReply.Rule(mem.id(), "WEEKEND_CAFE_PURPOSE", "업무미팅", null),
             new MemoryCompileReply.Rule(mem.id(), "CAFE_PURPOSE", "없는선택지", null)
-        ), 420L, false));
+        ), 420L, false, true));
 
         new MemoryRuleCompiler(ruleSet, memoryService, tokenBudget, client).compile(USER_ID, List.of(mem));
 
@@ -72,7 +102,7 @@ class MemoryRuleCompilerTest {
         AssistantClient client = mock(AssistantClient.class);
         UserMemory mem = new UserMemory(UUID.randomUUID(), "카페는 혼자 작업", "카페는 보통 혼자 작업하러 가", NOW, NOW);
 
-        when(client.compileMemoryRules(any())).thenReturn(new MemoryCompileReply(List.of(), 300L, true));
+        when(client.compileMemoryRules(any())).thenReturn(new MemoryCompileReply(List.of(), 300L, true, true));
 
         new MemoryRuleCompiler(ruleSet, memoryService, tokenBudget, client).compile(USER_ID, List.of(mem));
 

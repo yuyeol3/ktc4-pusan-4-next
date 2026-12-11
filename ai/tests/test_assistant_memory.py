@@ -130,8 +130,27 @@ def text(content: str):
                            usage=SimpleNamespace(total_tokens=321))
 
 
+def test_기기_용도_기억을_쇼핑_전체나_자산_처리로_넓힌_규칙은_검증에서_버린다():
+    remembered = {"id": RULE_MEMORIES[0]["id"], "fact": "구입한 전자 장비는 업무 전용이다.",
+                  "quote": "구입한 전자 장비는 모두 업무에만 써"}
+    questions = [
+        {"code": "DEVICE_PURPOSE", "categories": ["전자기기"], "factType": "용도",
+         "questionText": "이 기기는 업무용인가요?", "options": ["업무용", "개인"]},
+        {"code": "SHOPPING_ITEM_PURPOSE", "categories": ["온라인쇼핑"], "factType": "용도",
+         "questionText": "이 건에서 구매한 물품은 업무용인가요?", "options": ["업무용", "개인용"]},
+        {"code": "ASSET_SPECIAL_EXPENSING", "categories": ["전자기기"], "factType": "즉시상각여부",
+         "questionText": "어떻게 처리할까요?", "options": ["올해 경비로 처리", "자산으로 등재"]},
+    ]
+    api = FakeAPI(text("m1 | q1 | 1 | *\nm1 | q2 | 1 | *\nm1 | q3 | 1 | *"), text("r1"))
+
+    rules, _, _ = memory.compile_rules([remembered], questions, api=api)
+
+    assert rules == [{"memoryId": remembered["id"], "code": "DEVICE_PURPOSE", "value": "업무용",
+                      "merchantKeywords": None}]
+
+
 def test_규칙은_번호로만_받아_실제_기억과_질문으로_바꾼다():
-    api = FakeAPI(text("m1 | q1 | 1 | 스타벅스 센텀점\nm2 | q1 | 2 | *"))
+    api = FakeAPI(text("m1 | q1 | 1 | 스타벅스 센텀점\nm2 | q1 | 2 | *"), text("r1\nr2"))
 
     rules, tokens, billable = memory.compile_rules(RULE_MEMORIES, [CAFE], api=api)
 
@@ -139,13 +158,16 @@ def test_규칙은_번호로만_받아_실제_기억과_질문으로_바꾼다()
         {"memoryId": RULE_MEMORIES[0]["id"], "code": "CAFE_PURPOSE", "value": "업무미팅", "merchantKeywords": ["스타벅스 센텀점"]},
         {"memoryId": RULE_MEMORIES[1]["id"], "code": "CAFE_PURPOSE", "value": "혼자 작업", "merchantKeywords": None},
     ]
-    assert tokens == 321 and billable is True
+    assert tokens == 642 and billable is True
     prompt = api.requests[0]["messages"][1]["content"]
     assert "[카테고리: 카페]" in prompt and RULE_MEMORIES[0]["id"] not in prompt
+    verification = api.requests[1]["messages"][1]["content"]
+    assert SAID in verification and "스타벅스 센텀점" in verification
+    assert "가맹점 제한 없음" in verification and "혼자 작업" in verification
 
 
 def test_업종_이름만_키워드로_나오면_넓은_규칙으로_정규화한다():
-    rules, _, _ = memory.compile_rules([RULE_MEMORIES[1]], [CAFE], api=FakeAPI(text("m1 | q1 | 2 | 카페")))
+    rules, _, _ = memory.compile_rules([RULE_MEMORIES[1]], [CAFE], api=FakeAPI(text("m1 | q1 | 2 | 카페"), text("r1")))
 
     assert rules == [
         {"memoryId": RULE_MEMORIES[1]["id"], "code": "CAFE_PURPOSE", "value": "혼자 작업", "merchantKeywords": None}
@@ -157,23 +179,41 @@ def test_별칭_키워드는_사용자_말의_이름과_함께_있으면_통과�
     transport = {"code": "TRAVEL_PURPOSE", "factType": "용도", "questionText": "이 교통비는 업무 목적이었나요?",
                  "options": ["업무 출장", "개인"]}
 
-    rules, _, _ = memory.compile_rules([korail], [transport], api=FakeAPI(text("m1 | q1 | 1 | 코레일;한국철도공사;코레일")))
+    rules, _, _ = memory.compile_rules([korail], [transport], api=FakeAPI(text("m1 | q1 | 1 | 코레일;한국철도공사;코레일"), text("r1")))
 
     assert rules == [
         {"memoryId": korail["id"], "code": "TRAVEL_PURPOSE", "value": "업무 출장", "merchantKeywords": ["코레일", "한국철도공사"]}
     ]
 
 
-def test_별도_무료_모델을_설정하면_그_모델을_쓰고_유료_한도에서_뺀다(monkeypatch):
+def test_무료_생성_뒤_비서_모델로_검수하고_검수_토큰만_유료_한도에_더한다(monkeypatch):
     monkeypatch.setattr(memory.settings, "memory_rules_model", "pickle-general")
     monkeypatch.setattr(memory.settings, "memory_rules_reasoning_effort", None)
-    api = FakeAPI(text("m1 | q1 | 1 | 스타벅스 센텀점"))
+    api = FakeAPI(text("m1 | q1 | 1 | 스타벅스 센텀점"), text("r1"))
 
     rules, tokens, billable = memory.compile_rules([RULE_MEMORIES[0]], [CAFE], api=api)
 
-    assert len(rules) == 1 and tokens == 321 and billable is False
+    assert len(rules) == 1 and tokens == 321 and billable is True
     assert api.requests[0]["model"] == "pickle-general"
     assert "reasoning_effort" not in api.requests[0]
+    assert api.requests[1]["model"] == "openai/gpt-6-luna"
+    assert api.requests[1]["reasoning_effort"] == "low"
+
+
+def test_검증이_근거_없다고_판단한_후보는_저장하지_않는다():
+    api = FakeAPI(text("m1 | q1 | 1 | 스타벅스 센텀점"), text("없음"))
+
+    rules, tokens, _ = memory.compile_rules([RULE_MEMORIES[0]], [CAFE], api=api)
+
+    assert rules == [] and tokens == 642
+
+
+@pytest.mark.parametrize("verification", ["", "r2", "r1\n모두 허용", "r1은 맞습니다"])
+def test_검증_응답을_읽을_수_없으면_컴파일_실패로_남겨_재시도한다(verification):
+    api = FakeAPI(text("m1 | q1 | 1 | 스타벅스 센텀점"), text(verification))
+
+    with pytest.raises(RuntimeError, match="invalid memory verification response"):
+        memory.compile_rules([RULE_MEMORIES[0]], [CAFE], api=api)
 
 
 @pytest.mark.parametrize("line", [
