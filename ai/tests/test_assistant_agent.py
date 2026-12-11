@@ -80,13 +80,16 @@ def test_보고_있는_거래를_가리키는_말은_그_거래로_묻게_한다
     assert "'이거', '이게', '이건', '이 거래'" in system and "get_judgment" in system
 
 
-def test_제안_카드를_실제_id_로_돌려준다():
-    said = "SK텔레콤은 가족이랑 같이 쓰는 공용 회선이야"
+@pytest.mark.parametrize(("said", "history"), [
+    ("SK텔레콤은 가족이랑 같이 쓰는 공용 회선이야", []),
+    ("공용이야", [{"role": "assistant", "content": "SK텔레콤 회선은 업무 전용인가요, 공용인가요?"}]),
+])
+def test_제안_카드를_실제_id_로_돌려준다(said, history):
     api = FakeAPI(reply(None, ("list_questions", {"merchant": "SK텔레콤", "date": None})),
                   reply(None, ("propose_answer", {"group": "g1", "value": "공용", "basis": "user_said", "quote": said})),
                   reply("SK텔레콤 회선을 공용으로 답하는 카드를 만들었습니다. 적용을 누르면 반영됩니다."))
 
-    out = run(api, said)
+    out = run(api, said, history=history)
 
     assert [p["questionIds"] for p in out["proposals"]] == [["q-skt"]]
     assert [c[0] for c in out["calls"]] == ["list_questions", "propose_answer"]

@@ -138,7 +138,8 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
         {"topic": {"type": "string", "enum": list(HELP)}},
     ),
     "propose_answer": (
-        "질문 답을 제안 카드로 만든다. 실행은 사용자가 [적용]을 눌러야 된다. 근거가 없으면 거절된다.",
+        ("질문 답을 제안 카드로 만든다. 실행은 사용자가 [적용]을 눌러야 된다. 근거가 없으면 거절된다. "
+         "대화나 보고 있는 거래로 대상이 명확하면 quote 에 가맹점 이름을 반복할 필요는 없다."),
         {"group": {"type": "string", "description": "질문 그룹 ref. 예: g1"},
          "value": {"type": "string", "description": "선택지 중 하나"},
          "basis": {"type": "string", "enum": ["user_said", "previous_answer"]},
@@ -147,7 +148,8 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
     "propose_answers": (
         ("사용자가 가맹점별로 답을 말하면 그 가맹점의 같은 종류(fact_type) 남은 질문에 그 답을 넣는 카드 한 장을 만든다. "
          "사용자가 한 메시지에서 가맹점 두 곳 이상을 말하면 propose_answer 를 여러 번 부르지 말고 이 도구 한 번에 담는다. "
-         "소명 대기 질문은 답이 confirm_values(예: 개인)일 때만 함께 담긴다. 각 quote 에 그 가맹점 이름이 있어야 한다. "
+         "소명 대기 질문은 답이 confirm_values(예: 개인)일 때만 함께 담긴다. "
+         "대화나 보고 있는 거래로 대상이 명확하면 quote 에 가맹점 이름을 반복할 필요는 없다. "
          "사용자가 요일·기간·금액으로 좁혀 말하면('주말 김밥천국', '3월부터', '만 원 넘는') 그 범위를 채운다. 범위를 비우면 그 가맹점 전부다."),
         {"answers": {"type": "array", "description": "가맹점마다 하나. 같은 가맹점도 범위가 다르면 따로 담는다", "items": {
             "type": "object", "additionalProperties": False,
@@ -156,7 +158,7 @@ TOOL_DEFS: dict[str, tuple[str, dict]] = {
                 "merchant": {"type": "string", "description": "by_merchant 의 merchant 그대로"},
                 "fact_type": {"type": "string", "description": "by_merchant 의 fact_type"},
                 "value": {"type": "string", "description": "선택지 중 하나"},
-                "quote": {"type": "string", "description": "사용자 메시지에서 그대로 인용한, 그 가맹점을 말한 부분"},
+                "quote": {"type": "string", "description": "사용자 메시지에서 그대로 인용한 답변 근거. 가맹점 이름은 생략할 수 있다"},
                 **SCOPE_PROPS}}}},
     ),
     "propose_bulk_answer": (
@@ -603,7 +605,7 @@ class Turn:
         g = self._get(group, "g", "질문 그룹")
         if value not in g["options"]:
             raise Reject("INVALID_OPTION", "선택지에 없는 값입니다.", allowed=g["options"])
-        # 소명 대기라도 불가 추정을 확정하는 답(예: 개인)이면 다른 질문처럼 가맹점 이름으로 집어 말해도 된다
+        # 소명 대기라도 불가 추정을 확정하는 답(예: 개인)이면 일반 질문과 같은 근거 검사를 쓴다
         presumed = not g["bulkAnswerable"] and value not in (g.get("confirmingValues") or [])
         if basis == "previous_answer":
             if presumed:
@@ -613,7 +615,9 @@ class Turn:
                                          "list_questions 의 previous 가 A등급이고 충돌이 없을 때 그 값으로만 됩니다.")
         elif basis == "user_said":
             self._check_quote(quote)
-            target(g["transactions"], quote, presumed)
+            # 일반 답의 대상은 대화 맥락으로 고른다. 소명 대기를 푸는 답만 건별 특정 검사를 유지한다.
+            if presumed:
+                target(g["transactions"], quote, presumed=True)
         else:
             raise Reject("NO_BASIS", "basis 는 user_said 나 previous_answer 여야 합니다.")
         label = what(g["transactions"], g["totalAmount"])
@@ -638,9 +642,6 @@ class Turn:
                                                   "by_merchant 의 merchant, fact_type 을 그대로 쓰세요. "
                                                   "범위를 줬다면 그 범위에 남은 질문이 없을 수 있습니다. "
                                                   "소명 대기만 남았고 답이 confirm_values 밖이면 건마다 묻습니다.")
-            if not names({"merchantNorm": merchant}, quote):
-                raise Reject("AMBIGUOUS_TARGET", f"'{merchant}' 의 quote 에 그 가맹점 이름이 있어야 합니다. "
-                                                 "'나머지는 전부' 같은 말은 propose_bulk_answer 로만 처리합니다.")
             if any(value not in r["options"] for r in targets):
                 raise Reject("INVALID_OPTION", f"'{merchant}' 의 질문이 받지 않는 값입니다.", allowed=targets[0]["options"])
             if (fact_type, merchant, said) in keys:
