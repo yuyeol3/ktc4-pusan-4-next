@@ -97,7 +97,7 @@ class UserMemoryIntegrationTest {
         CHAT_REPLY.set(reply("[]"));
         COMPILE_BODY.set(null);
         COMPILE_STATUS.set(200);
-        COMPILE_HANDLER.set(body -> "{\"rules\": [], \"tokens\": 10, \"billable\": false}");
+        COMPILE_HANDLER.set(body -> "{\"rules\": [], \"tokens\": 10, \"billable\": false, \"verified\": true}");
         COMPILE_CALLS.set(0);
         var keys = redis.keys("assistant:*");
         if (keys != null && !keys.isEmpty()) {
@@ -256,7 +256,7 @@ class UserMemoryIntegrationTest {
             return """
                 {"rules": [{"memoryId": "%s", "code": "CAFE_PURPOSE", "value": "업무미팅", "merchantKeywords": ["스타벅스 센텀점"]},
                            {"memoryId": "%s", "code": "WEEKEND_CAFE_PURPOSE", "value": "업무미팅", "merchantKeywords": null}],
-                 "tokens": 500, "billable": false}
+                 "tokens": 500, "billable": false, "verified": true}
                 """.formatted(memoryId, memoryId);
         });
 
@@ -328,7 +328,7 @@ class UserMemoryIntegrationTest {
         COMPILE_STATUS.set(200);
         COMPILE_HANDLER.set(body -> """
             {"rules": [{"memoryId": "%s", "code": "CAFE_PURPOSE", "value": "업무미팅", "merchantKeywords": ["스타벅스 센텀점"]}],
-             "tokens": 120, "billable": false}
+             "tokens": 120, "billable": false, "verified": true}
             """.formatted(extractFirstMemoryId(body)));
 
         mockMvc.perform(get("/api/v1/questions/memory-suggestions").param("batchId", upload.batchId.toString()))
